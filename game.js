@@ -9,6 +9,18 @@
   const VIEW_W = 78;
   const VIEW_H = 20;
   const WORLD_H = 20;
+  const WORD = "JOGASC";
+  const STAGES = ["Vale verde", "Luz no jardim", "Biblioteca"];
+  const LETTER_SPOTS = {
+    1: [[12, 13], [69, 11], [119, 10], [193, 9], [244, 9], [296, 11]],
+    2: [[14, 13], [81, 10], [144, 9], [238, 10], [348, 9], [439, 10]],
+    3: [[14, 16], [68, 7], [103, 16], [169, 6], [218, 16], [289, 7]],
+  };
+  const BRIDGES = [
+    { key: "J", x: 21, y: 14, width: 14 },
+    { key: "G", x: 110, y: 18, width: 22 },
+    { key: "S", x: 225, y: 18, width: 26 },
+  ];
 
   const GRAVITY = 38;
   const JUMP_V = -23;
@@ -20,7 +32,7 @@
   const COYOTE = 0.1;
   const JUMP_BUFFER = 0.12;
 
-  const SOLID = new Set(["#", "=", "B", "?", "X", "T", "I", "L"]);
+  const SOLID = new Set(["#", "=", "B", "?", "X", "T", "I", "L", "[", "]", "-"]);
 
   const STAND = ["_o_", "/|\\", "/ \\"];
   const RUN = [
@@ -43,6 +55,9 @@
   const btnReiniciar = document.getElementById("btn-reiniciar");
 
   const keys = new Set();
+  const pointers = new Map();
+  const actionButton = document.querySelector('[data-action="jump"]');
+  const touchPause = document.getElementById("touch-pause");
 
   let world = [];
   let WORLD_W = 0;
@@ -61,6 +76,7 @@
   let checkpoint = { x: 3, y: 15, mark: -1 };
   let score = 0;
   let coins = 0;
+  let letters = [];
   let lives = 3;
   let elapsed = 0;
   let animTime = 0;
@@ -77,6 +93,10 @@
   let lastFrame = "";
   let lastHtml = "";
   let phase = 1;
+  let practice = false;
+  let lostLife = false;
+  let result = "";
+  const times = new Map();
   let clearT = 0;
   let plusDownAt = 0;
   let plusArmed = true;
@@ -87,6 +107,59 @@
   let fireflies = [];
   let vines = [];
   let audioCtx = null;
+
+  function formatTime(cs) {
+    if (!cs) return "--:--.--";
+    return Math.floor(cs / 6000) + ":" + pad(cs / 100 % 60, 2) + "." + pad(cs % 100, 2);
+  }
+
+  function stageTimes(n, training) {
+    const key = "jogasc-times-" + (training ? "practice-" : "run-") + n;
+    if (!times.has(key)) {
+      let data;
+      try { data = JSON.parse(localStorage.getItem(key)); } catch (err) { /* sessão local */ }
+      const valid = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
+      times.set(key, { best: valid(data?.best), full: valid(data?.full), perfect: data?.perfect === true });
+    }
+    return { key, record: times.get(key) };
+  }
+
+  function showRecords() {
+    const rows = [];
+    for (const training of [false, true]) {
+      STAGES.forEach(function (name, i) {
+        const { record } = stageTimes(i + 1, training);
+        if (training && !record.best) return;
+        const row = document.createElement("tr");
+        const medal = record.perfect ? " ★" : "";
+        for (const label of [name + (training ? " (treino)" : medal), formatTime(record.best), formatTime(record.full)]) {
+          const td = document.createElement("td");
+          td.textContent = label;
+          row.append(td);
+        }
+        rows.push(row);
+      });
+    }
+    document.getElementById("tempos").replaceChildren(...rows);
+  }
+
+  function finishStage() {
+    const cs = Math.max(1, Math.round(elapsed * 100));
+    const { key, record } = stageTimes(phase, practice);
+    const faster = !record.best || cs < record.best;
+    const full = wordProgress() === WORD && (!record.full || cs < record.full);
+    const earned = !practice && !lostLife && wordProgress() === WORD && !record.perfect;
+    if (earned) record.perfect = true;
+    if (faster) record.best = cs;
+    if (full) record.full = cs;
+    result = (practice ? "TREINO " : "TEMPO ") + formatTime(cs);
+    if (faster) result += "  NOVO RECORDE DA FASE";
+    else if (full) result += "  NOVO RECORDE JOGASC";
+    if (earned) result += "  * FASE PERFEITA *";
+    if (!faster && !full && !earned) return;
+    try { localStorage.setItem(key, JSON.stringify(record)); } catch (err) { /* mantém em memória */ }
+    showRecords();
+  }
 
   function loadBest() {
     try {
@@ -105,6 +178,7 @@
   }
 
   function rememberBest() {
+    if (practice) return false;
     if (score > best) {
       best = score;
       saveBest(best);
@@ -234,8 +308,38 @@
   }
 
   function buildWorld() {
-    if (phase >= 2) buildPhase2();
+    if (phase === 3) buildPhase3();
+    else if (phase === 2) buildPhase2();
     else buildPhase1();
+    letters = LETTER_SPOTS[phase].map(function ([x, y], i) {
+      return { x, y, w: 1, h: 1, ch: WORD[i], found: false };
+    });
+  }
+
+  function wordProgress() {
+    return letters.map(letter => letter.found ? letter.ch : "_").join("");
+  }
+
+  function collectLetters() {
+    for (const letter of letters) {
+      if (letter.found || !overlap(player, letter)) continue;
+      letter.found = true;
+      if (phase === 3) {
+        const bridge = BRIDGES.find(b => b.key === letter.ch);
+        if (bridge) {
+          world[bridge.y].fill("=", bridge.x, bridge.x + bridge.width);
+          spawnPop(bridge.x, bridge.y - 2, "PONTE + " + bridge.key);
+        }
+      }
+      if (wordProgress() === WORD) {
+        lives++;
+        spawnPop(letter.x - 6, letter.y - 2, "JOGASC +1 VIDA");
+        sfx.oneUp();
+      } else {
+        spawnPop(letter.x - 1, letter.y - 2, "[" + letter.ch + "]");
+        sfx.mark();
+      }
+    }
   }
 
   function buildPhase1() {
@@ -610,6 +714,43 @@
     bumps = new Map();
   }
 
+  function buildPhase3() {
+    clearDecor();
+    clouds = [];
+    bushes = [];
+    particles = [];
+    pops = [];
+    bumps.clear();
+    enemies = [];
+    WORLD_W = 362;
+    flagX = 337;
+    world = Array.from({ length: WORLD_H }, () => Array(WORLD_W).fill(" "));
+    world[18].fill("=");
+    world[19].fill("#");
+    for (const bridge of BRIDGES) {
+      const end = bridge.x + bridge.width;
+      world[bridge.y].fill(".", bridge.x, end);
+      if (bridge.y === 18) world[19].fill(" ", bridge.x, end);
+    }
+
+    // As capas e as páginas formam plataformas sólidas.
+    function book(x, y, width) {
+      setCell(x, y, "[");
+      world[y].fill("-", x + 1, x + width - 1);
+      setCell(x + width - 1, y, "]");
+    }
+    for (const x of [54, 76, 151, 181, 275, 299]) book(x, 14, 8);
+    book(64, 10, 9);
+    book(163, 9, 12);
+    book(285, 10, 9);
+    for (const x of [42, 97, 139, 211, 258, 311]) setCell(x, 17, "+");
+    for (const x of [87, 195, 264, 320]) world[17].fill("^", x, x + 5);
+    for (const x of [24, 57, 78, 154, 183, 278, 301]) world[11].fill("o", x, x + 4);
+    for (const x of [89, 197, 266, 322]) world[12].fill("o", x - 1, x + 2);
+    for (const x of [36, 144, 204, 307]) addGoomba(x, 18);
+    castle(world, setCell, 345);
+  }
+
   function castle(grid, set, x) {
     for (let y = 11; y <= 17; y++) {
       set(x, y, "#");
@@ -773,6 +914,7 @@
     if (mode !== "play") return;
     if (!ignoreInv && player.inv > 0) return;
     lives -= 1;
+    lostLife = true;
     sfx.hurt();
     shakeT = 0.28;
     mode = "dead";
@@ -806,13 +948,16 @@
     if (mode !== "play") return;
     score += 1000;
     sfx.win();
-    if (phase < 2) {
+    finishStage();
+    if (phase < STAGES.length) {
       mode = "clear";
-      clearT = 1.6;
+      clearT = 3;
+      syncUI();
       return;
     }
     mode = "win";
     rememberBest();
+    syncUI();
   }
 
   function updatePlay(dt) {
@@ -820,8 +965,8 @@
     else coyote -= dt;
 
     let dir = 0;
-    if (keys.has("ArrowLeft") || keys.has("KeyA")) dir -= 1;
-    if (keys.has("ArrowRight") || keys.has("KeyD")) dir += 1;
+    if (keys.has("ArrowLeft") || keys.has("KeyA") || holding("left")) dir -= 1;
+    if (keys.has("ArrowRight") || keys.has("KeyD") || holding("right")) dir += 1;
 
     if (jumpCut && player.vy < -7) player.vy = -7;
     jumpCut = false;
@@ -894,6 +1039,7 @@
     }
 
     if (mode === "play") {
+      collectLetters();
       const x0 = Math.floor(player.x + 0.05);
       const x1 = Math.floor(player.x + player.w - 0.05);
       const y0 = Math.floor(player.y + 0.05);
@@ -909,6 +1055,7 @@
               checkpoint.x = x;
               checkpoint.y = 15;
               checkpoint.mark = x;
+              spawnPop(x - 3, 13, "RETORNO");
               sfx.mark();
             }
           } else if (ch === "^" && player.inv <= 0) {
@@ -960,7 +1107,7 @@
     lastDt = dt;
     if (mode === "clear") {
       clearT -= dt;
-      if (clearT <= 0) startPhase(2, true);
+      if (clearT <= 0) startPhase(phase + 1, true);
       return;
     }
     if (mode === "pause" || mode === "title" || mode === "win" || mode === "over") return;
@@ -983,6 +1130,7 @@
         if (lives <= 0) {
           mode = "over";
           rememberBest();
+          syncUI();
         } else {
           respawn();
         }
@@ -990,7 +1138,6 @@
       return;
     }
 
-    elapsed += dt;
     if (player.inv > 0) player.inv -= dt;
     updatePlay(dt);
     updateFloaters(dt);
@@ -1098,12 +1245,12 @@
     logoLines().forEach(function (line, i) {
       centerOn(buf, i, line);
     });
-    centerOn(buf, 6, "SUPER PLATAFORMA EM ASCII");
+    centerOn(buf, 6, "JUNTE [J] [O] [G] [A] [S] [C] PARA GANHAR UMA VIDA");
     [
-      "ENTER COMECA    C COPIA A TELA",
-      "SETAS CORREM    ESPACO PULA",
+      "ENTER OU JOGAR PARA COMECAR",
+      "SETAS CORREM    ESPACO OU PULAR",
       "CAIA EM CIMA DO INIMIGO",
-      "CLIQUE NA TELA PARA SELECIONAR",
+      "TOQUE NO + PARA MARCAR O RETORNO",
       "ESC PAUSA E DEIXA O TEXTO PARADO",
     ].forEach(function (line, i) {
       centerOn(buf, 7 + i, line);
@@ -1118,6 +1265,7 @@
     put(buf, 32, 16, "#");
     put(buf, 33, 16, "?");
     put(buf, 34, 16, "#");
+    blit(buf, 13, 14, ["[J]"]);
     put(buf, 32, 14, "o");
     put(buf, 33, 13, "o");
     put(buf, 34, 14, "o");
@@ -1135,6 +1283,7 @@
   }
 
   function glyph(ch, x, y) {
+    if ("[].-".includes(ch)) return ch;
     if (ch === "o") {
       const frame = Math.floor(animTime * 6 + x) % 4;
       return "oO*O"[frame];
@@ -1144,7 +1293,7 @@
     if (ch === "X") return "X";
     if (ch === "=") return "=";
     if (ch === "^") return "^";
-    if (ch === "+") return "+";
+    if (ch === "+") return x === checkpoint.mark ? "*" : "+";
     if (ch === '"') return '"';
     if (ch === "T") {
       const left = x > 0 && (world[y][x - 1] === "T" || world[y][x - 1] === "I");
@@ -1186,6 +1335,16 @@
             buf[sy][sx] = ch;
             ink[sy][sx] = ch === " " ? 0 : (tone || 0);
           }
+        }
+      }
+    }
+
+    if (phase === 3) {
+      const shelf = ["| ||/|  || |/|| |", "|_||_|__||_|_||_|", "+---------------+"];
+      for (let x = 1; x < WORLD_W; x += 20) worldBlit(x, 0, shelf);
+      for (const b of BRIDGES) {
+        if (cell(b.x, b.y) === ".") {
+          worldBlit(b.x, 6, ["[" + b.key + "] -> ====="], false, accent);
         }
       }
     }
@@ -1245,6 +1404,10 @@
       const ch = Math.floor(animTime * 5 + f.p) % 2 === 0 ? "*" : ".";
       worldPut(x, y, ch, accent);
     });
+
+    for (const letter of letters) {
+      if (!letter.found) worldBlit(letter.x - 1, letter.y, ["[" + letter.ch + "]"], false, accent);
+    }
 
     if (flagX < 9000) {
       for (let y = 8; y <= 17; y++) worldPut(flagX, y, "|", 0);
@@ -1333,7 +1496,7 @@
 
   function hudPlay() {
     const left = " JOGASC  PONTOS " + pad(score, 6) + "  MOEDAS " + pad(coins, 2) + "  VIDAS " + lives + "  TEMPO " + pad(elapsed, 4);
-    let right = muted ? "SEM SOM" : (phase >= 2 ? "FASE 1-2" : "FASE 1-1");
+    let right = (practice ? "TREINO " : "") + "FASE 1-" + phase;
     if (mode === "pause" && pauseReason === "key") right = "PAUSA";
     const gap = VIEW_W - left.length - right.length;
     if (gap < 1) return left.slice(0, VIEW_W);
@@ -1342,7 +1505,8 @@
 
   function footer() {
     const som = muted ? "OFF" : "ON";
-    return " SETAS MOVE   ESPACO PULA   C COPIA   ESC PAUSA   M SOM:" + som;
+    const word = mode === "title" ? WORD : wordProgress();
+    return " [" + word + "]   SETAS MOVEM   ESPACO PULA   C COPIA   ESC PAUSA   M SOM:" + som;
   }
 
   function endLines(title) {
@@ -1350,25 +1514,30 @@
       title,
       "PONTOS " + pad(score, 6),
       "MOEDAS " + pad(coins, 2),
+      "LETRAS [" + wordProgress() + "]",
       "RECORDE " + pad(best, 6),
     ];
-    if (newRecord) lines.push("NOVO RECORDE");
-    lines.push("ENTER RECOMECA");
+    if (mode === "win") lines.push(result);
+    if (newRecord) lines.push("NOVO RECORDE DE PONTOS");
+    lines.push("ENTER OU JOGAR PARA RECOMECAR");
     return lines;
   }
 
   function clearLines() {
     return [
-      "FASE 1 CLARA",
-      "LUZ NO JARDIM",
-      "ENTER SEGUE",
+      "FASE 1-" + phase + " CONCLUIDA",
+      result,
+      "LETRAS [" + wordProgress() + "]",
+      "A SEGUIR: " + STAGES[phase].toUpperCase(),
     ];
   }
 
   function buildFrame() {
     if (mode === "title") return paint(buildTitleBuffer(), null, hudTitle(), footer());
     const view = buildWorldBuffer();
-    if (mode === "clear") overlay(view.buf, view.ink, clearLines());
+    if (mode === "clear" || (mode === "pause" && resumeMode === "clear")) {
+      overlay(view.buf, view.ink, clearLines());
+    }
     if (mode === "win") overlay(view.buf, view.ink, endLines("VITORIA"));
     if (mode === "over") overlay(view.buf, view.ink, endLines("FIM DE JOGO"));
     const useInk = phase >= 2 ? view.ink : null;
@@ -1396,6 +1565,11 @@
     const paused = mode === "pause";
     btnPausa.textContent = paused ? "Continuar" : "Pausar";
     btnPausa.disabled = mode === "title" || mode === "win" || mode === "over" || mode === "clear";
+    touchPause.disabled = btnPausa.disabled;
+    touchPause.textContent = paused ? "Voltar" : "Pausa";
+    const label = { title: "Jogar", win: "Jogar", over: "Jogar", pause: "Voltar", clear: "Seguir" };
+    actionButton.textContent = label[mode] || "Pular";
+    if (mode !== "play") resetInput();
     if (paused && pauseReason === "select") {
       setStatus("Tela parada para você selecionar o texto. Ctrl+C copia. Esc ou Continuar volta ao jogo.");
     } else if (paused) {
@@ -1411,14 +1585,18 @@
     syncUI();
   }
 
+  function pauseGame() {
+    resumeMode = mode;
+    mode = "pause";
+    pauseReason = "key";
+    render(true);
+    syncUI();
+  }
+
   function togglePause() {
     if (mode === "play" || mode === "dead") {
-      resumeMode = mode;
-      mode = "pause";
-      pauseReason = "key";
       sfx.pause();
-      render(true);
-      syncUI();
+      pauseGame();
       return;
     }
     if (mode === "pause") {
@@ -1473,15 +1651,18 @@
 
   function startPhase(n, keep) {
     try { ac(); } catch (err) { /* segue sem som */ }
-    phase = n >= 2 ? 2 : 1;
+    phase = n;
+    telaEl.classList.toggle("library", phase === 3);
     buildWorld();
     if (!keep) {
+      practice = n !== 1;
       score = 0;
       coins = 0;
       lives = 3;
       newRecord = false;
     }
     elapsed = 0;
+    lostLife = false;
     animTime = 0;
     camX = 0;
     shakeT = 0;
@@ -1504,9 +1685,8 @@
     };
     mode = "play";
     resumeMode = "play";
-    setStatus(phase >= 2
-      ? "Fase 1-2. A segunda cor marca moedas, flores, janelas e o herói."
-      : "Fase 1-1.");
+    setStatus("Fase 1-" + phase + " · " + STAGES[phase - 1] +
+      (phase === 3 ? " — J, G e S transformam pontos em pontes." : ""));
     syncUI();
     render(true);
   }
@@ -1519,6 +1699,47 @@
     if (mode === "play") jumpQueued = JUMP_BUFFER;
   }
 
+  function holding(action) {
+    for (const value of pointers.values()) if (value === action) return true;
+    return false;
+  }
+
+  function resetInput() {
+    keys.clear();
+    pointers.clear();
+    jumpQueued = 0;
+    jumpCut = false;
+  }
+
+  function primaryAction() {
+    if (mode === "clear") startPhase(phase + 1, true);
+    else if (mode === "title" || mode === "win" || mode === "over") startGame();
+    else if (mode === "pause") togglePause();
+    else queueJump();
+  }
+
+  touchPause.addEventListener("click", function () {
+    touchPause.blur();
+    togglePause();
+  });
+  document.querySelectorAll("[data-action]").forEach(function (button) {
+    const action = button.dataset.action;
+    button.addEventListener("pointerdown", function (event) {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, action);
+      if (action === "jump") primaryAction();
+    });
+    function release(event) {
+      if (pointers.delete(event.pointerId) && action === "jump" && !holding("jump")) jumpCut = true;
+    }
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", release);
+    button.addEventListener("contextmenu", event => event.preventDefault());
+  });
+
   function isPlusKey(e) {
     return e.key === "+" || e.code === "NumpadAdd";
   }
@@ -1528,7 +1749,7 @@
     if (mode !== "pause" && (e.code === "ArrowUp" || e.code === "ArrowDown" || e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
     }
-    if (isPlusKey(e) && plusArmed && !plusDownAt) plusDownAt = performance.now();
+    if (isPlusKey(e) && !e.ctrlKey && !e.metaKey && plusArmed && !plusDownAt) plusDownAt = performance.now();
     if (e.repeat) return;
 
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
@@ -1556,20 +1777,11 @@
       return;
     }
     if (e.code === "Enter" || e.code === "Space") {
-      if (mode === "clear") {
-        startPhase(2, true);
-        return;
-      }
-      if (mode === "title" || mode === "win" || mode === "over") {
-        startGame();
-        return;
-      }
-      if (mode === "pause" && e.code === "Enter") {
-        togglePause();
-        return;
-      }
+      if (e.code === "Enter" && (mode === "play" || e.target?.tagName === "BUTTON")) return;
+      if (mode !== "pause" || e.code === "Enter") primaryAction();
+      return;
     }
-    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW" || e.code === "KeyZ") {
+    if (e.code === "ArrowUp" || e.code === "KeyW" || e.code === "KeyZ") {
       queueJump();
     }
     if (mode === "play") keys.add(e.code);
@@ -1613,14 +1825,18 @@
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
 
-  document.addEventListener("visibilitychange", function () {
-    if (document.hidden && mode === "play") {
-      resumeMode = "play";
-      mode = "pause";
-      pauseReason = "key";
-      render(true);
-      syncUI();
+  function loseFocus() {
+    resetInput();
+    lastT = 0;
+    plusDownAt = 0;
+    plusArmed = true;
+    if (mode === "play" || mode === "dead" || mode === "clear") {
+      pauseGame();
     }
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) loseFocus();
   });
 
   function watchPlus() {
@@ -1638,18 +1854,18 @@
 
   let lastT = 0;
   function loop(t) {
-    const dt = Math.min(0.033, lastT ? (t - lastT) / 1000 : 0.016);
+    const dt = lastT ? (t - lastT) / 1000 : 0;
     lastT = t;
     watchPlus();
-    update(dt);
+    if (mode === "play" || mode === "dead") elapsed += dt;
+    update(Math.min(0.033, dt));
     render(false);
     requestAnimationFrame(loop);
   }
 
-  window.addEventListener("blur", function () {
-    plusDownAt = 0;
-  });
+  window.addEventListener("blur", loseFocus);
 
+  showRecords();
   syncUI();
   render(true);
   requestAnimationFrame(loop);

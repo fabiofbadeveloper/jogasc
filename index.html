@@ -22,6 +22,12 @@
     </section>
 
     <section class="deck" aria-label="Controles">
+      <div class="gamepad" aria-label="Comandos por toque">
+        <button type="button" data-action="left" aria-label="Correr para a esquerda">◀</button>
+        <button type="button" data-action="right" aria-label="Correr para a direita">▶</button>
+        <button type="button" id="touch-pause">Pausa</button>
+        <button type="button" data-action="jump">Jogar</button>
+      </div>
       <div class="buttons">
         <button id="btn-copiar" type="button">Copiar tela</button>
         <button id="btn-selecionar" type="button">Selecionar texto</button>
@@ -29,9 +35,20 @@
         <button id="btn-reiniciar" type="button">Reiniciar</button>
       </div>
       <p id="status" role="status"></p>
+      <details>
+        <summary>Recordes e conquistas por fase</summary>
+        <table>
+          <thead><tr><th>Fase</th><th>Melhor tempo</th><th>JOGASC</th></tr></thead>
+          <tbody id="tempos"></tbody>
+        </table>
+        <p>JOGASC mostra o melhor tempo com as seis letras. Ganhe uma ★ ao reunir todas e terminar a fase sem perder uma vida na campanha.</p>
+      </details>
       <p class="help">
-        Tudo na tela continua sendo texto. Setas ou A/D correm, Espaço ou Z pulam, Esc pausa.
-        A fase seguinte acende uma segunda cor nos detalhes: moedas, flores, janelas e o herói.
+        <span class="keyboard-help"><strong>Enter</strong> começa. Corra com as setas ou A/D e pule com Espaço ou Z.
+        Esc pausa e M liga ou desliga o som.</span>
+        <span class="touch-help">Segure uma seta e toque em Pular com outro dedo. Vire o celular na horizontal para ampliar a tela.</span><br>
+        Junte as letras de <strong>JOGASC</strong> para ganhar uma vida por fase.
+        Toque no <strong>+</strong> para marcar onde voltar se perder uma vida.
       </p>
     </section>
   </main>
