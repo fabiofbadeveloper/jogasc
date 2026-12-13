@@ -871,6 +871,25 @@
     return true;
   }
 
+  function separate(ent) {
+    if (!bodyHits(ent).length) return;
+    const originX = ent.x;
+    const originY = ent.y;
+    for (let i = 1; i <= 32; i++) {
+      const d = i * 0.1;
+      ent.x = originX + d;
+      if (!bodyHits(ent).length) return;
+      ent.x = originX - d;
+      if (!bodyHits(ent).length) return;
+    }
+    ent.x = originX;
+    for (let i = 1; i <= 16; i++) {
+      ent.y = originY - i * 0.1;
+      if (!bodyHits(ent).length) return;
+    }
+    ent.y = originY;
+  }
+
   function moveY(ent, doBump) {
     ent.vy = Math.min(MAX_FALL, ent.vy + GRAVITY * lastDt);
     ent.y += ent.vy * lastDt;
@@ -878,29 +897,29 @@
 
     if (ent.vy > 0) {
       const tiles = overlapping(ent.x + 0.35, ent.y, ent.w - 0.7, ent.h, "feet");
-      if (!tiles.length) return;
-      const top = Math.min.apply(null, tiles.map(function (t) { return t.y; }));
-      ent.y = top - ent.h;
-      ent.vy = 0;
-      ent.grounded = true;
-      return;
-    }
-
-    if (ent.vy < 0) {
+      if (tiles.length) {
+        const top = Math.min.apply(null, tiles.map(function (t) { return t.y; }));
+        ent.y = top - ent.h;
+        ent.vy = 0;
+        ent.grounded = true;
+      }
+    } else if (ent.vy < 0) {
       const tiles = overlapping(ent.x + 0.1, ent.y, Math.max(0.4, ent.w - 0.2), ent.h, "head");
-      if (!tiles.length) return;
-      const bottom = Math.max.apply(null, tiles.map(function (t) { return t.y; }));
-      ent.y = bottom + 1;
-      ent.vy = 0;
-      if (doBump) {
-        const cx = ent.x + ent.w / 2;
-        const row = tiles.filter(function (t) { return t.y === bottom; });
-        row.sort(function (a, b) {
-          return Math.abs(a.x + 0.5 - cx) - Math.abs(b.x + 0.5 - cx);
-        });
-        if (row[0]) bumpBlock(row[0].x, row[0].y);
+      if (tiles.length) {
+        const bottom = Math.max.apply(null, tiles.map(function (t) { return t.y; }));
+        ent.y = bottom + 1;
+        ent.vy = 0;
+        if (doBump) {
+          const cx = ent.x + ent.w / 2;
+          const row = tiles.filter(function (t) { return t.y === bottom; });
+          row.sort(function (a, b) {
+            return Math.abs(a.x + 0.5 - cx) - Math.abs(b.x + 0.5 - cx);
+          });
+          if (row[0]) bumpBlock(row[0].x, row[0].y);
+        }
       }
     }
+    separate(ent);
   }
 
   let lastDt = 0.016;
