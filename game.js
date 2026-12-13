@@ -1,0 +1,1656 @@
+/* JOGASC
+   Plataforma desenhada somente com caracteres ASCII.
+   A tela e um <pre>: C ou o botao Copiar guarda o quadro,
+   e Selecionar texto pausa para marcar com o mouse. */
+
+(function () {
+  "use strict";
+
+  const VIEW_W = 78;
+  const VIEW_H = 20;
+  const WORLD_H = 20;
+
+  const GRAVITY = 38;
+  const JUMP_V = -23;
+  const MAX_FALL = 22;
+  const MAX_RUN = 12;
+  const ACC = 95;
+  const AIR_ACC = 68;
+  const FRICTION = 110;
+  const COYOTE = 0.1;
+  const JUMP_BUFFER = 0.12;
+
+  const SOLID = new Set(["#", "=", "B", "?", "X", "T", "I", "L"]);
+
+  const STAND = ["_o_", "/|\\", "/ \\"];
+  const RUN = [
+    ["_o_", " |>", "/ >"],
+    ["_o_", "/|>", "< \\"],
+  ];
+  const JUMP = ["_o_", "\\|>", "/ |"];
+  const DEAD = [" x ", "\\|/", "/ \\"];
+  const GOOMBA = [
+    ["@ @", "\\~/"],
+    ["@ @", "/~\\"],
+  ];
+  const GOOMBA_FLAT = ["   ", "---"];
+
+  const telaEl = document.getElementById("tela");
+  const statusEl = document.getElementById("status");
+  const btnCopiar = document.getElementById("btn-copiar");
+  const btnSelecionar = document.getElementById("btn-selecionar");
+  const btnPausa = document.getElementById("btn-pausa");
+  const btnReiniciar = document.getElementById("btn-reiniciar");
+
+  const keys = new Set();
+
+  let world = [];
+  let WORLD_W = 0;
+  let enemies = [];
+  let particles = [];
+  let pops = [];
+  let bumps = new Map();
+  let clouds = [];
+  let bushes = [];
+  let flagX = 9999;
+
+  let mode = "title";
+  let resumeMode = "play";
+  let pauseReason = "key";
+  let player = null;
+  let checkpoint = { x: 3, y: 15, mark: -1 };
+  let score = 0;
+  let coins = 0;
+  let lives = 3;
+  let elapsed = 0;
+  let animTime = 0;
+  let camX = 0;
+  let shakeT = 0;
+  let shakeX = 0;
+  let coyote = 0;
+  let jumpQueued = 0;
+  let jumpCut = false;
+  let deathT = 0;
+  let best = loadBest();
+  let newRecord = false;
+  let muted = false;
+  let lastFrame = "";
+  let lastHtml = "";
+  let phase = 1;
+  let clearT = 0;
+  let plusDownAt = 0;
+  let plusArmed = true;
+  let flowers = [];
+  let lanterns = [];
+  let windows = [];
+  let stars = [];
+  let fireflies = [];
+  let vines = [];
+  let audioCtx = null;
+
+  function loadBest() {
+    try {
+      return Number(localStorage.getItem("jogasc-best")) || 0;
+    } catch (err) {
+      return 0;
+    }
+  }
+
+  function saveBest(value) {
+    try {
+      localStorage.setItem("jogasc-best", String(value));
+    } catch (err) {
+      /* armazenamento pode estar bloqueado */
+    }
+  }
+
+  function rememberBest() {
+    if (score > best) {
+      best = score;
+      saveBest(best);
+      newRecord = true;
+      return true;
+    }
+    newRecord = false;
+    return false;
+  }
+
+  function ac() {
+    if (!audioCtx) audioCtx = new AudioContext();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  }
+
+  function tone(freq, dur, type, vol, slide) {
+    if (muted) return;
+    try {
+      const ctx = ac();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type || "square";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      if (slide) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(40, slide), ctx.currentTime + dur);
+      }
+      gain.gain.setValueAtTime(vol || 0.04, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+    } catch (err) {
+      /* sem audio */
+    }
+  }
+
+  const sfx = {
+    jump: function () { tone(240, 0.12, "square", 0.04, 520); },
+    coin: function () {
+      tone(880, 0.07, "square", 0.04);
+      setTimeout(function () { tone(1320, 0.1, "square", 0.035); }, 70);
+    },
+    bump: function () { tone(140, 0.08, "square", 0.04, 70); },
+    break: function () { tone(90, 0.12, "square", 0.05, 50); },
+    stomp: function () { tone(160, 0.1, "square", 0.05, 80); },
+    hurt: function () { tone(280, 0.28, "sawtooth", 0.05, 60); },
+    oneUp: function () {
+      [523, 659, 784, 1046].forEach(function (freq, i) {
+        setTimeout(function () { tone(freq, 0.1, "square", 0.04); }, i * 90);
+      });
+    },
+    mark: function () { tone(660, 0.06, "square", 0.03, 880); },
+    win: function () {
+      [523, 659, 784, 1046].forEach(function (freq, i) {
+        setTimeout(function () { tone(freq, 0.16, "square", 0.045); }, i * 120);
+      });
+    },
+    pause: function () { tone(440, 0.05, "square", 0.03); },
+  };
+
+  function pad(n, size) {
+    const s = String(Math.max(0, Math.floor(n)));
+    if (s.length >= size) return s.slice(0, size);
+    return "0".repeat(size - s.length) + s;
+  }
+
+  function clamp(v, a, b) {
+    return Math.max(a, Math.min(b, v));
+  }
+
+  function mirrorSprite(sprite) {
+    const map = { "/": "\\", "\\": "/", "<": ">", ">": "<", "(": ")", ")": "(", "[": "]", "]": "[" };
+    return sprite.map(function (line) {
+      return line.split("").reverse().map(function (ch) {
+        return map[ch] || ch;
+      }).join("");
+    });
+  }
+
+  function solidAt(x, y) {
+    if (x < 0 || x >= WORLD_W) return true;
+    if (y < 0 || y >= WORLD_H) return false;
+    return SOLID.has(world[y][x]);
+  }
+
+  function cell(x, y) {
+    if (y < 0 || y >= WORLD_H || x < 0 || x >= WORLD_W) return " ";
+    return world[y][x];
+  }
+
+  function setCell(x, y, ch) {
+    if (y < 0 || y >= WORLD_H || x < 0 || x >= WORLD_W) return;
+    world[y][x] = ch;
+  }
+
+  function overlapping(x, y, w, h, part) {
+    const list = [];
+    if (w <= 0 || h <= 0) return list;
+    const x0 = Math.floor(x + 0.001);
+    const x1 = Math.floor(x + w - 0.001);
+    let y0 = Math.floor(y + 0.001);
+    let y1 = Math.floor(y + h - 0.001);
+    if (x1 < x0 || y1 < y0) return list;
+    if (part === "feet") y0 = y1;
+    if (part === "head") y1 = y0;
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (solidAt(tx, ty)) list.push({ x: tx, y: ty });
+      }
+    }
+    return list;
+  }
+
+  function bodyHits(ent) {
+    return overlapping(ent.x, ent.y, ent.w, ent.h, "all");
+  }
+
+  function clearDecor() {
+    flowers = [];
+    lanterns = [];
+    windows = [];
+    stars = [];
+    fireflies = [];
+    vines = [];
+  }
+
+  function buildWorld() {
+    if (phase >= 2) buildPhase2();
+    else buildPhase1();
+  }
+
+  function buildPhase1() {
+    clearDecor();
+    const W = 348;
+    const H = WORLD_H;
+    WORLD_W = W;
+    const grid = Array.from({ length: H }, function () {
+      return Array(W).fill(" ");
+    });
+
+    function set(x, y, ch) {
+      if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = ch;
+    }
+
+    function fill(x, y, w, h, ch) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) set(x + i, y + j, ch);
+      }
+    }
+
+    for (let x = 0; x < W; x++) {
+      set(x, 18, "=");
+      set(x, 19, "#");
+    }
+
+    function pit(a, b) {
+      for (let x = a; x <= b; x++) {
+        set(x, 18, " ");
+        set(x, 19, " ");
+      }
+    }
+
+    function pipe(x, height) {
+      const top = 18 - height;
+      for (let y = top; y <= 17; y++) {
+        const ch = y === top ? "T" : "I";
+        set(x, y, ch);
+        set(x + 1, y, ch);
+      }
+    }
+
+    function pyramid(x, n) {
+      for (let s = 0; s < n; s++) {
+        const left = x + s;
+        const right = x + (2 * n - 1) - s;
+        for (let k = 0; k <= s; k++) {
+          set(left, 17 - k, "#");
+          set(right, 17 - k, "#");
+        }
+      }
+    }
+
+    // Zona 1: blocos, moedas e o primeiro inimigo.
+    set(16, 13, "?");
+    set(20, 13, "B");
+    set(21, 13, "?");
+    set(22, 13, "B");
+    set(23, 13, "B");
+    set(24, 13, "?");
+    set(25, 13, "B");
+    for (let i = 0; i < 5; i++) set(21 + i, 10, "o");
+
+    pit(38, 43);
+    [[36, 16], [37, 15], [38, 14], [39, 13], [40, 13], [41, 14], [42, 15], [43, 16], [44, 16]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+
+    set(48, 17, "+");
+    pipe(54, 3);
+    pipe(68, 4);
+    set(69, 9, "L");
+
+    fill(78, 14, 9, 1, "#");
+    for (let i = 0; i < 6; i++) set(79 + i, 11, "o");
+    set(82, 11, "?");
+
+    // Zona 2: piramide baixa, buraco e espinhos.
+    pyramid(96, 3);
+    pit(116, 122);
+    fill(117, 14, 4, 1, "=");
+    set(118, 12, "o");
+    set(119, 12, "o");
+    set(132, 17, "+");
+
+    for (let x = 148; x <= 153; x++) set(x, 17, "^");
+    [[146, 15], [147, 14], [148, 13], [149, 12], [150, 12], [151, 13], [152, 14], [153, 15]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+
+    pipe(164, 3);
+    pipe(176, 5);
+    set(177, 8, "?");
+    set(166, 10, "o");
+    set(167, 10, "o");
+    set(168, 10, "o");
+
+    // Zona 3: caminho alto, tijolos e inimigos.
+    fill(190, 14, 16, 1, "#");
+    for (let i = 0; i < 8; i++) set(192 + i, 11, "o");
+    set(196, 11, "?");
+    set(200, 11, "B");
+    set(204, 14, "?");
+    set(214, 17, "+");
+
+    pit(224, 230);
+    fill(232, 15, 6, 1, "=");
+    fill(242, 13, 5, 1, "#");
+    set(233, 13, "o");
+    set(234, 12, "o");
+    set(243, 11, "o");
+    set(244, 11, "o");
+
+    for (let i = 0; i < 8; i++) set(258 + i, 13, i % 2 === 0 ? "?" : "B");
+    for (let i = 0; i < 6; i++) set(259 + i, 10, "o");
+
+    pipe(278, 3);
+    set(286, 17, "+");
+    for (let x = 294; x <= 298; x++) set(x, 17, "^");
+
+    // Zona 4: piramide final, bandeira e castelo.
+    pyramid(308, 5);
+    set(326, 17, "F");
+    flagX = 326;
+    castle(grid, set, 332);
+
+    for (let x = 2; x < W - 2; x += 7) {
+      if (grid[17][x] === " " && grid[18][x] === "=") grid[17][x] = '"';
+    }
+
+    world = grid;
+
+    enemies = [];
+    addGoomba(30, 18);
+    addGoomba(60, 18);
+    addGoomba(80, 14);
+    addGoomba(108, 18);
+    addGoomba(140, 18);
+    addGoomba(170, 18);
+    addGoomba(198, 14);
+    addGoomba(210, 18);
+    addGoomba(250, 18);
+    addGoomba(270, 18);
+    addGoomba(300, 18);
+
+    clouds = [
+      { x: 8, y: 2 },
+      { x: 36, y: 4 },
+      { x: 62, y: 1 },
+      { x: 96, y: 3 },
+      { x: 130, y: 2 },
+      { x: 168, y: 4 },
+      { x: 206, y: 1 },
+      { x: 244, y: 3 },
+      { x: 280, y: 2 },
+      { x: 318, y: 4 },
+    ];
+
+    bushes = [
+      { x: 8, y: 17 },
+      { x: 27, y: 17 },
+      { x: 74, y: 17 },
+      { x: 126, y: 17 },
+      { x: 158, y: 17 },
+      { x: 220, y: 17 },
+      { x: 252, y: 17 },
+      { x: 288, y: 17 },
+    ];
+
+    particles = [];
+    pops = [];
+    bumps = new Map();
+  }
+
+  function buildPhase2() {
+    const W = 522;
+    const H = WORLD_H;
+    WORLD_W = W;
+    const grid = Array.from({ length: H }, function () {
+      return Array(W).fill(" ");
+    });
+
+    function set(x, y, ch) {
+      if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = ch;
+    }
+
+    function fill(x, y, w, h, ch) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) set(x + i, y + j, ch);
+      }
+    }
+
+    for (let x = 0; x < W; x++) {
+      set(x, 18, "=");
+      set(x, 19, "#");
+    }
+
+    function pit(a, b) {
+      for (let x = a; x <= b; x++) {
+        set(x, 18, " ");
+        set(x, 19, " ");
+      }
+    }
+
+    function pipe(x, height) {
+      const top = 18 - height;
+      for (let y = top; y <= 17; y++) {
+        const ch = y === top ? "T" : "I";
+        set(x, y, ch);
+        set(x + 1, y, ch);
+      }
+    }
+
+    function pyramid(x, n) {
+      for (let s = 0; s < n; s++) {
+        const left = x + s;
+        const right = x + (2 * n - 1) - s;
+        for (let k = 0; k <= s; k++) {
+          set(left, 17 - k, "#");
+          set(right, 17 - k, "#");
+        }
+      }
+    }
+
+    function house(x) {
+      for (let y = 12; y <= 17; y++) {
+        set(x, y, "#");
+        set(x + 7, y, "#");
+      }
+      for (let i = 0; i <= 7; i++) set(x + i, 12, "#");
+      set(x + 1, 11, "#");
+      set(x + 2, 11, "#");
+      set(x + 5, 11, "#");
+      set(x + 6, 11, "#");
+      for (let y = 13; y <= 17; y++) {
+        for (let i = 1; i <= 6; i++) set(x + i, y, "#");
+      }
+      set(x + 3, 16, " ");
+      set(x + 3, 17, " ");
+      set(x + 4, 16, " ");
+      set(x + 4, 17, " ");
+      windows.push({ x: x + 2, y: 14 });
+      windows.push({ x: x + 5, y: 14 });
+    }
+
+    clearDecor();
+
+    set(18, 13, "?");
+    set(22, 13, "B");
+    set(23, 13, "?");
+    set(24, 13, "B");
+    set(25, 13, "B");
+    set(26, 13, "?");
+    for (let i = 0; i < 6; i++) set(22 + i, 10, "o");
+
+    pit(78, 85);
+    [[76, 16], [77, 15], [78, 14], [79, 13], [80, 12], [81, 13], [82, 14], [83, 15], [84, 16], [85, 16]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+    fill(80, 15, 3, 1, "=");
+    set(92, 17, "+");
+
+    pipe(104, 3);
+    pipe(122, 4);
+    set(123, 9, "L");
+    fill(136, 14, 12, 1, "#");
+    for (let i = 0; i < 6; i++) set(138 + i, 11, "o");
+    set(141, 11, "?");
+    for (let i = 0; i < 3; i++) vines.push({ x: 138 + i * 3, y: 15 });
+    house(156);
+    set(176, 17, "+");
+
+    pyramid(188, 4);
+    pit(214, 222);
+    fill(216, 15, 3, 1, "=");
+    fill(220, 14, 2, 1, "#");
+    set(217, 13, "o");
+    set(218, 12, "o");
+    for (let x = 236; x <= 242; x++) set(x, 17, "^");
+    [[234, 15], [235, 14], [236, 13], [237, 12], [238, 12], [239, 13], [240, 14], [241, 15]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+    pipe(252, 5);
+    set(253, 7, "?");
+    set(248, 17, "+");
+
+    house(286);
+    house(304);
+    house(322);
+    fill(340, 14, 22, 1, "#");
+    for (let i = 0; i < 10; i++) set(342 + i, 11, "o");
+    set(346, 11, "?");
+    set(350, 11, "B");
+    set(278, 17, "+");
+    for (let i = 0; i < 4; i++) vines.push({ x: 344 + i * 3, y: 15 });
+    vines.push({ x: 345, y: 16 });
+    vines.push({ x: 351, y: 16 });
+
+    pit(378, 390);
+    fill(381, 15, 3, 1, "=");
+    fill(386, 13, 3, 1, "#");
+    set(382, 13, "o");
+    set(387, 11, "o");
+    set(388, 11, "o");
+    for (let i = 0; i < 8; i++) set(404 + i, 13, i % 2 === 0 ? "B" : "?");
+    for (let i = 0; i < 5; i++) set(405 + i, 10, "o");
+    pipe(424, 3);
+    for (let x = 436; x <= 443; x++) set(x, 17, "^");
+    [[434, 15], [435, 14], [436, 13], [437, 12], [438, 12], [439, 12], [440, 13], [441, 14], [442, 15]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+    set(400, 17, "+");
+    pyramid(456, 4);
+
+    set(452, 17, "+");
+    pyramid(470, 5);
+    set(496, 17, "F");
+    flagX = 496;
+    castle(grid, set, 504);
+    windows.push({ x: 506, y: 13 });
+    windows.push({ x: 508, y: 13 });
+
+    lanterns.push(
+      { x: 48, y: 15 },
+      { x: 96, y: 15 },
+      { x: 174, y: 15 },
+      { x: 230, y: 15 },
+      { x: 276, y: 15 },
+      { x: 338, y: 15 },
+      { x: 368, y: 15 },
+      { x: 420, y: 15 },
+      { x: 464, y: 15 }
+    );
+
+    for (let i = 0; i < 16; i++) stars.push({ x: 12 + i * 32, y: 1 + (i % 3), n: i });
+    for (let i = 0; i < 10; i++) fireflies.push({ x: 30 + i * 48, y: 6 + (i % 4), p: i * 1.3 });
+
+    for (let x = 2; x < W - 2; x += 7) {
+      if (grid[17][x] === " " && grid[18][x] === "=") grid[17][x] = '"';
+    }
+    for (let x = 15; x < W - 6; x += 11) {
+      if (grid[16][x] === " " && grid[17][x] !== "^" && grid[18][x] === "=") {
+        flowers.push({ x: x, y: 16 });
+      }
+    }
+
+    world = grid;
+    enemies = [];
+    addGoomba(40, 18);
+    addGoomba(66, 18);
+    addGoomba(112, 18);
+    addGoomba(140, 14);
+    addGoomba(170, 18);
+    addGoomba(206, 18);
+    addGoomba(248, 18);
+    addGoomba(270, 18);
+    addGoomba(348, 14);
+    addGoomba(366, 18);
+    addGoomba(398, 18);
+    addGoomba(430, 18);
+    addGoomba(454, 18);
+
+    clouds = [];
+    for (let i = 0; i < 14; i++) clouds.push({ x: 10 + i * 36, y: 1 + (i % 4) });
+    bushes = [];
+    [12, 34, 70, 148, 184, 268, 360, 414, 448, 490].forEach(function (x) {
+      bushes.push({ x: x, y: 17 });
+    });
+
+    particles = [];
+    pops = [];
+    bumps = new Map();
+  }
+
+  function castle(grid, set, x) {
+    for (let y = 11; y <= 17; y++) {
+      set(x, y, "#");
+      set(x + 6, y, "#");
+    }
+    for (let i = 0; i <= 6; i++) set(x + i, 11, "#");
+    set(x, 10, "#");
+    set(x + 1, 10, "#");
+    set(x + 3, 10, "#");
+    set(x + 5, 10, "#");
+    set(x + 6, 10, "#");
+    for (let y = 12; y <= 17; y++) {
+      for (let i = 1; i <= 5; i++) set(x + i, y, "#");
+    }
+    set(x + 3, 15, " ");
+    set(x + 3, 16, " ");
+    set(x + 3, 17, " ");
+    set(x + 2, 17, "#");
+    set(x + 4, 17, "#");
+    void grid;
+  }
+
+  function addGoomba(x, floorY) {
+    if (floorY < 0 || floorY >= WORLD_H) return;
+    const left = cell(x, floorY);
+    const right = cell(x + 1, floorY);
+    if (!SOLID.has(left) && !SOLID.has(right)) return;
+    enemies.push({
+      x: x,
+      y: floorY - 2,
+      w: 3,
+      h: 2,
+      vx: -3.15,
+      vy: 0,
+      alive: true,
+      squash: 0,
+      grounded: false,
+      spawnX: x,
+      spawnY: floorY - 2,
+    });
+  }
+
+  function spawnPop(x, y, text) {
+    pops.push({ x: x, y: y, vy: -4, life: 0.7, text: text });
+  }
+
+  function addCoin(n, x, y) {
+    const before = Math.floor(coins / 100);
+    coins += n;
+    score += 100 * n;
+    if (Math.floor(coins / 100) > before) {
+      lives += 1;
+      spawnPop(x, y - 1, "1-UP");
+      sfx.oneUp();
+    } else {
+      spawnPop(x, y - 1, "100");
+      sfx.coin();
+    }
+  }
+
+  function bumpBlock(tx, ty) {
+    const ch = cell(tx, ty);
+    bumps.set(ty + "," + tx, 0.14);
+    if (ch === "?" || ch === "L") {
+      setCell(tx, ty, "X");
+      if (ch === "L") {
+        lives += 1;
+        spawnPop(tx, ty - 1, "1-UP");
+        sfx.oneUp();
+      } else {
+        addCoin(1, tx, ty);
+      }
+      return;
+    }
+    if (ch === "B") {
+      setCell(tx, ty, " ");
+      score += 50;
+      spawnPop(tx, ty - 1, "50");
+      particles.push(
+        { x: tx, y: ty, vx: -7, vy: -12, life: 0.55, ch: "#" },
+        { x: tx + 0.6, y: ty, vx: 7, vy: -13, life: 0.55, ch: "#" },
+        { x: tx, y: ty + 0.4, vx: -4, vy: -7, life: 0.45, ch: "+" },
+        { x: tx + 0.6, y: ty + 0.4, vx: 5, vy: -8, life: 0.45, ch: "+" }
+      );
+      sfx.break();
+      return;
+    }
+    if (SOLID.has(ch)) sfx.bump();
+  }
+
+  function moveX(ent, dx, canStep) {
+    if (dx === 0) return false;
+    const prevX = ent.x;
+    const prevY = ent.y;
+    ent.x += dx;
+    const tiles = bodyHits(ent);
+    if (!tiles.length) return false;
+
+    if (canStep) {
+      const feet = prevY + ent.h;
+      const top = Math.min.apply(null, tiles.map(function (t) { return t.y; }));
+      const rise = feet - top;
+      if (rise > 0 && rise <= 1.05) {
+        ent.y = top - ent.h;
+        if (!bodyHits(ent).length) return false;
+        ent.y = prevY;
+      }
+    }
+
+    ent.x = prevX;
+    const sign = Math.sign(dx);
+    for (let i = 0; i < 6; i++) {
+      ent.x += sign * 0.08;
+      if (bodyHits(ent).length) {
+        ent.x -= sign * 0.08;
+        break;
+      }
+    }
+    return true;
+  }
+
+  function moveY(ent, doBump) {
+    ent.vy = Math.min(MAX_FALL, ent.vy + GRAVITY * lastDt);
+    ent.y += ent.vy * lastDt;
+    ent.grounded = false;
+
+    if (ent.vy > 0) {
+      const tiles = overlapping(ent.x + 0.35, ent.y, ent.w - 0.7, ent.h, "feet");
+      if (!tiles.length) return;
+      const top = Math.min.apply(null, tiles.map(function (t) { return t.y; }));
+      ent.y = top - ent.h;
+      ent.vy = 0;
+      ent.grounded = true;
+      return;
+    }
+
+    if (ent.vy < 0) {
+      const tiles = overlapping(ent.x + 0.1, ent.y, Math.max(0.4, ent.w - 0.2), ent.h, "head");
+      if (!tiles.length) return;
+      const bottom = Math.max.apply(null, tiles.map(function (t) { return t.y; }));
+      ent.y = bottom + 1;
+      ent.vy = 0;
+      if (doBump) {
+        const cx = ent.x + ent.w / 2;
+        const row = tiles.filter(function (t) { return t.y === bottom; });
+        row.sort(function (a, b) {
+          return Math.abs(a.x + 0.5 - cx) - Math.abs(b.x + 0.5 - cx);
+        });
+        if (row[0]) bumpBlock(row[0].x, row[0].y);
+      }
+    }
+  }
+
+  let lastDt = 0.016;
+
+  function overlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function hurt(ignoreInv) {
+    if (mode !== "play") return;
+    if (!ignoreInv && player.inv > 0) return;
+    lives -= 1;
+    sfx.hurt();
+    shakeT = 0.28;
+    mode = "dead";
+    deathT = 0.85;
+    player.vy = -13;
+    player.vx = 0;
+    player.grounded = false;
+  }
+
+  function respawn() {
+    player.x = checkpoint.x;
+    player.y = checkpoint.y;
+    player.vx = 0;
+    player.vy = 0;
+    player.grounded = false;
+    player.facing = 1;
+    player.inv = 2.2;
+    camX = clamp(checkpoint.x - 10, 0, Math.max(0, WORLD_W - VIEW_W));
+    enemies.forEach(function (e) {
+      if (!e.alive) return;
+      e.x = e.spawnX;
+      e.y = e.spawnY;
+      e.vx = -3.15;
+      e.vy = 0;
+      e.grounded = false;
+    });
+    mode = "play";
+  }
+
+  function win() {
+    if (mode !== "play") return;
+    score += 1000;
+    sfx.win();
+    if (phase < 2) {
+      mode = "clear";
+      clearT = 1.6;
+      return;
+    }
+    mode = "win";
+    rememberBest();
+  }
+
+  function updatePlay(dt) {
+    if (player.grounded) coyote = COYOTE;
+    else coyote -= dt;
+
+    let dir = 0;
+    if (keys.has("ArrowLeft") || keys.has("KeyA")) dir -= 1;
+    if (keys.has("ArrowRight") || keys.has("KeyD")) dir += 1;
+
+    if (jumpCut && player.vy < -7) player.vy = -7;
+    jumpCut = false;
+
+    if (jumpQueued > 0 && (player.grounded || coyote > 0)) {
+      player.vy = JUMP_V;
+      player.grounded = false;
+      coyote = 0;
+      jumpQueued = 0;
+      sfx.jump();
+    } else {
+      jumpQueued -= dt;
+    }
+
+    const turning = dir !== 0 && player.vx !== 0 && Math.sign(player.vx) !== dir;
+    const acc = turning ? ACC * 2.2 : (player.grounded ? ACC : AIR_ACC);
+    if (dir !== 0) {
+      player.vx += dir * acc * dt;
+      player.facing = dir;
+    } else if (player.grounded) {
+      const drop = FRICTION * dt;
+      if (Math.abs(player.vx) <= drop) player.vx = 0;
+      else player.vx -= Math.sign(player.vx) * drop;
+    }
+    player.vx = clamp(player.vx, -MAX_RUN, MAX_RUN);
+
+    const blocked = moveX(player, player.vx * dt, player.grounded);
+    if (blocked) player.vx = 0;
+    moveY(player, true);
+
+    if (player.y > WORLD_H + 2) hurt(true);
+
+    enemies.forEach(function (e) {
+      if (!e.alive) {
+        e.squash -= dt;
+        return;
+      }
+      if (e.x > Math.round(camX) + VIEW_W + 1) return;
+      if (e.grounded) {
+        const dir = Math.sign(e.vx) || -1;
+        const ahead = dir > 0 ? Math.floor(e.x + e.w + 0.02) : Math.floor(e.x - 0.02);
+        const foot = Math.floor(e.y + e.h + 0.02);
+        if (!solidAt(ahead, foot)) e.vx *= -1;
+      }
+      const hitWall = moveX(e, e.vx * dt, false);
+      moveY(e, false);
+      if (hitWall) e.vx *= -1;
+      if (e.y > WORLD_H + 4) e.alive = false;
+    });
+
+    if (mode === "play") {
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i];
+        if (!e.alive) continue;
+        if (!overlap(player, e)) continue;
+        const fromAbove = player.vy > 0 && (player.y + player.h) < e.y + e.h * 0.8;
+        if (fromAbove) {
+          e.alive = false;
+          e.squash = 0.5;
+          player.vy = -14;
+          player.grounded = false;
+          score += 100;
+          spawnPop(e.x, e.y - 1, "100");
+          sfx.stomp();
+        } else {
+          hurt();
+          break;
+        }
+      }
+    }
+
+    if (mode === "play") {
+      const x0 = Math.floor(player.x + 0.05);
+      const x1 = Math.floor(player.x + player.w - 0.05);
+      const y0 = Math.floor(player.y + 0.05);
+      const y1 = Math.floor(player.y + player.h - 0.05);
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const ch = cell(x, y);
+          if (ch === "o") {
+            setCell(x, y, " ");
+            addCoin(1, x, y);
+          } else if (ch === "+") {
+            if (x > checkpoint.mark && solidAt(x, 18)) {
+              checkpoint.x = x;
+              checkpoint.y = 15;
+              checkpoint.mark = x;
+              sfx.mark();
+            }
+          } else if (ch === "^" && player.inv <= 0) {
+            hurt();
+          }
+        }
+      }
+    }
+
+    if (mode === "play" && player.x < flagX + 2 && player.x + player.w > flagX && player.y < 19) {
+      win();
+    }
+
+    enemies = enemies.filter(function (e) { return e.alive || e.squash > 0; });
+  }
+
+  function updateFloaters(dt) {
+    particles.forEach(function (p) {
+      p.vy += GRAVITY * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+    });
+    particles = particles.filter(function (p) { return p.life > 0 && p.y < WORLD_H + 3; }).slice(0, 40);
+
+    pops.forEach(function (p) {
+      p.y += p.vy * dt;
+      p.life -= dt;
+    });
+    pops = pops.filter(function (p) { return p.life > 0; });
+
+    Array.from(bumps.keys()).forEach(function (key) {
+      const next = bumps.get(key) - dt;
+      if (next <= 0) bumps.delete(key);
+      else bumps.set(key, next);
+    });
+  }
+
+  function updateCamera(dt) {
+    const ahead = player.facing * 8;
+    let target = player.x + player.w / 2 - VIEW_W * 0.42 + ahead;
+    const max = Math.max(0, WORLD_W - VIEW_W);
+    target = clamp(target, 0, max);
+    camX += (target - camX) * Math.min(1, dt * 5);
+    camX = clamp(camX, 0, max);
+  }
+
+  function update(dt) {
+    lastDt = dt;
+    if (mode === "clear") {
+      clearT -= dt;
+      if (clearT <= 0) startPhase(2, true);
+      return;
+    }
+    if (mode === "pause" || mode === "title" || mode === "win" || mode === "over") return;
+
+    animTime += dt;
+
+    if (shakeT > 0) {
+      shakeT -= dt;
+      shakeX = Math.floor(animTime * 45) % 2 === 0 ? 1 : -1;
+    } else {
+      shakeX = 0;
+    }
+
+    if (mode === "dead") {
+      player.vy += GRAVITY * dt;
+      player.y += player.vy * dt;
+      deathT -= dt;
+      updateFloaters(dt);
+      if (deathT <= 0) {
+        if (lives <= 0) {
+          mode = "over";
+          rememberBest();
+        } else {
+          respawn();
+        }
+      }
+      return;
+    }
+
+    elapsed += dt;
+    if (player.inv > 0) player.inv -= dt;
+    updatePlay(dt);
+    updateFloaters(dt);
+    updateCamera(dt);
+  }
+
+  function border() {
+    return "+" + "-".repeat(VIEW_W) + "+";
+  }
+
+  function wrap(text) {
+    const clean = String(text).replace(/[^\x20-\x7E]/g, " ");
+    const cut = clean.length > VIEW_W ? clean.slice(0, VIEW_W) : clean;
+    return "|" + cut + " ".repeat(VIEW_W - cut.length) + "|";
+  }
+
+  function escChar(ch) {
+    if (ch === "&") return "&amp;";
+    if (ch === "<") return "&lt;";
+    if (ch === ">") return "&gt;";
+    return ch;
+  }
+
+  function htmlLine(chars, inks) {
+    let html = "";
+    let i = 0;
+    while (i < chars.length) {
+      const tone = inks ? inks[i] : 0;
+      let j = i + 1;
+      while (j < chars.length && (inks ? inks[j] : 0) === tone) j++;
+      let chunk = "";
+      for (let k = i; k < j; k++) chunk += escChar(chars[k]);
+      html += tone ? '<span class="ink2">' + chunk + "</span>" : chunk;
+      i = j;
+    }
+    return html;
+  }
+
+  function paint(buf, ink, hudText, footText) {
+    const textLines = [border(), wrap(hudText), border()];
+    const htmlLines = textLines.slice();
+    for (let y = 0; y < VIEW_H; y++) {
+      textLines.push(wrap(buf[y].join("")));
+      htmlLines.push("|" + htmlLine(buf[y], ink ? ink[y] : null) + "|");
+    }
+    const foot = wrap(footText);
+    const edge = border();
+    textLines.push(edge, foot, edge);
+    htmlLines.push(edge, foot, edge);
+    return { text: textLines.join("\n"), html: htmlLines.join("\n") };
+  }
+
+  function blank() {
+    return Array.from({ length: VIEW_H }, function () {
+      return Array(VIEW_W).fill(" ");
+    });
+  }
+
+  function blankInk() {
+    return Array.from({ length: VIEW_H }, function () {
+      return Array(VIEW_W).fill(0);
+    });
+  }
+
+  function centerOn(buf, row, text) {
+    const x = Math.max(0, Math.floor((VIEW_W - text.length) / 2));
+    for (let i = 0; i < text.length && x + i < VIEW_W; i++) buf[row][x + i] = text[i];
+  }
+
+  function put(buf, x, y, ch) {
+    if (ch === " ") return;
+    if (x >= 0 && y >= 0 && x < VIEW_W && y < VIEW_H) buf[y][x] = ch;
+  }
+
+  function blit(buf, x, y, sprite) {
+    const ox = Math.round(x);
+    const oy = Math.round(y);
+    for (let r = 0; r < sprite.length; r++) {
+      const line = sprite[r];
+      for (let c = 0; c < line.length; c++) put(buf, ox + c, oy + r, line[c]);
+    }
+  }
+
+  const LETTERS = {
+    J: ["  #  ", "  #  ", "  #  ", "# #  ", " #   "],
+    O: [" ### ", "#   #", "#   #", "#   #", " ### "],
+    G: [" ### ", "#    ", "# ###", "#   #", " ### "],
+    A: ["  #  ", " # # ", "#####", "#   #", "#   #"],
+    S: [" ####", "#    ", " ### ", "    #", "#### "],
+    C: [" ### ", "#    ", "#    ", "#    ", " ### "],
+  };
+
+  function logoLines() {
+    const rows = ["", "", "", "", ""];
+    "JOGASC".split("").forEach(function (ch, index) {
+      LETTERS[ch].forEach(function (row, i) {
+        rows[i] += (index ? " " : "") + row;
+      });
+    });
+    return rows;
+  }
+
+  function buildTitleBuffer() {
+    const buf = blank();
+    logoLines().forEach(function (line, i) {
+      centerOn(buf, i, line);
+    });
+    centerOn(buf, 6, "SUPER PLATAFORMA EM ASCII");
+    [
+      "ENTER COMECA    C COPIA A TELA",
+      "SETAS CORREM    ESPACO PULA",
+      "CAIA EM CIMA DO INIMIGO",
+      "CLIQUE NA TELA PARA SELECIONAR",
+      "ESC PAUSA E DEIXA O TEXTO PARADO",
+    ].forEach(function (line, i) {
+      centerOn(buf, 7 + i, line);
+    });
+
+    for (let x = 4; x < VIEW_W - 4; x++) {
+      buf[18][x] = "=";
+      buf[19][x] = "#";
+    }
+    blit(buf, 8, 15, STAND);
+    blit(buf, 20, 16, GOOMBA[0]);
+    put(buf, 32, 16, "#");
+    put(buf, 33, 16, "?");
+    put(buf, 34, 16, "#");
+    put(buf, 32, 14, "o");
+    put(buf, 33, 13, "o");
+    put(buf, 34, 14, "o");
+    put(buf, 44, 15, "[");
+    put(buf, 45, 15, "]");
+    put(buf, 44, 16, "|");
+    put(buf, 45, 16, "|");
+    put(buf, 44, 17, "|");
+    put(buf, 45, 17, "|");
+    for (let y = 13; y <= 17; y++) put(buf, 58, y, "|");
+    put(buf, 59, 13, ">");
+    put(buf, 59, 14, ">");
+    blit(buf, 64, 13, ["  __  ", " (  ) "]);
+    return buf;
+  }
+
+  function glyph(ch, x, y) {
+    if (ch === "o") {
+      const frame = Math.floor(animTime * 6 + x) % 4;
+      return "oO*O"[frame];
+    }
+    if (ch === "B" || ch === "#") return "#";
+    if (ch === "?" || ch === "L") return "?";
+    if (ch === "X") return "X";
+    if (ch === "=") return "=";
+    if (ch === "^") return "^";
+    if (ch === "+") return "+";
+    if (ch === '"') return '"';
+    if (ch === "T") {
+      const left = x > 0 && (world[y][x - 1] === "T" || world[y][x - 1] === "I");
+      return left ? "]" : "[";
+    }
+    if (ch === "I") return "|";
+    return " ";
+  }
+
+  function viewOrigin() {
+    return Math.round(camX) + shakeX;
+  }
+
+  function buildWorldBuffer() {
+    const buf = blank();
+    const ink = blankInk();
+    const origin = viewOrigin();
+    const accent = phase >= 2 ? 1 : 0;
+
+    function worldPut(wx, wy, ch, tone) {
+      if (!ch || ch === " ") return;
+      const sx = Math.round(wx) - origin;
+      const sy = Math.round(wy);
+      put(buf, sx, sy, ch);
+      if (sx >= 0 && sy >= 0 && sx < VIEW_W && sy < VIEW_H) ink[sy][sx] = tone || 0;
+    }
+
+    function worldBlit(wx, wy, sprite, clear, tone) {
+      const ox = Math.round(wx) - origin;
+      const oy = Math.round(wy);
+      for (let r = 0; r < sprite.length; r++) {
+        const line = sprite[r];
+        for (let c = 0; c < line.length; c++) {
+          const ch = line[c];
+          if (ch === " " && !clear) continue;
+          const sx = ox + c;
+          const sy = oy + r;
+          if (sx >= 0 && sy >= 0 && sx < VIEW_W && sy < VIEW_H) {
+            buf[sy][sx] = ch;
+            ink[sy][sx] = ch === " " ? 0 : (tone || 0);
+          }
+        }
+      }
+    }
+
+    clouds.forEach(function (c) {
+      worldBlit(c.x, c.y, ["  __  ", " (  ) "]);
+    });
+
+    stars.forEach(function (s) {
+      const twinkle = Math.floor(animTime * 2 + s.n) % 6 === 0 ? "*" : ".";
+      worldPut(s.x, s.y, twinkle, accent);
+    });
+
+    for (let sy = 0; sy < VIEW_H; sy++) {
+      const wy = sy;
+      if (wy < 0 || wy >= WORLD_H) continue;
+      for (let sx = 0; sx < VIEW_W; sx++) {
+        const wx = sx + origin;
+        if (wx < 0 || wx >= WORLD_W) continue;
+        const ch = world[wy][wx];
+        if (ch === " ") continue;
+        const g = glyph(ch, wx, wy);
+        if (!g || g === " ") continue;
+        let tone = 0;
+        if (accent && (ch === "o" || ch === "^" || ch === "+" || ch === "T")) tone = 1;
+        const bumping = bumps.has(wy + "," + wx);
+        if (bumping && sy > 0) {
+          buf[sy - 1][sx] = g;
+          ink[sy - 1][sx] = tone;
+        } else {
+          buf[sy][sx] = g;
+          ink[sy][sx] = tone;
+        }
+      }
+    }
+
+    bushes.forEach(function (b) {
+      worldBlit(b.x, b.y, ["(vvv)"]);
+    });
+
+    flowers.forEach(function (f) {
+      worldPut(f.x, f.y, "*", accent);
+    });
+    lanterns.forEach(function (l) {
+      worldPut(l.x, l.y, "|", 0);
+      worldPut(l.x, l.y - 1, "*", accent);
+    });
+    windows.forEach(function (w) {
+      worldPut(w.x, w.y, "+", accent);
+    });
+    vines.forEach(function (v) {
+      worldPut(v.x, v.y, "v", 0);
+    });
+    fireflies.forEach(function (f) {
+      const x = f.x + Math.sin(animTime * 1.4 + f.p) * 1.4;
+      const y = f.y + Math.cos(animTime * 1.1 + f.p) * 0.45;
+      const ch = Math.floor(animTime * 5 + f.p) % 2 === 0 ? "*" : ".";
+      worldPut(x, y, ch, accent);
+    });
+
+    if (flagX < 9000) {
+      for (let y = 8; y <= 17; y++) worldPut(flagX, y, "|", 0);
+      const wave = Math.floor(animTime * 4) % 2 === 0 ? ">" : ")";
+      worldPut(flagX + 1, 8, wave, accent);
+      worldPut(flagX + 1, 9, wave, accent);
+    }
+
+    particles.forEach(function (p) { worldPut(p.x, p.y, p.ch); });
+
+    enemies.forEach(function (e) {
+      if (e.alive) {
+        const frame = Math.floor(animTime * 6) % 2;
+        worldBlit(e.x, e.y, GOOMBA[frame], true);
+      } else {
+        worldBlit(e.x, e.y, GOOMBA_FLAT, true);
+      }
+    });
+
+    const blink = player.inv > 0 && Math.floor(animTime * 14) % 2 === 0;
+    if (!(mode === "play" && blink)) {
+      let sprite;
+      if (mode === "dead") sprite = DEAD;
+      else if (!player.grounded) sprite = JUMP;
+      else if (Math.abs(player.vx) > 1.2) sprite = RUN[Math.floor(animTime * Math.max(8, Math.abs(player.vx))) % 2];
+      else sprite = STAND;
+      if (player.facing < 0) sprite = mirrorSprite(sprite);
+      worldBlit(player.x - 0.5, player.y, sprite, true, 0);
+    }
+
+    pops.forEach(function (p) {
+      for (let i = 0; i < p.text.length; i++) worldPut(p.x + i, p.y, p.text[i], accent);
+    });
+
+    if (phase >= 2) {
+      const detail = "oO*+^[]_()<>";
+      for (let y = 0; y < VIEW_H; y++) {
+        for (let x = 0; x < VIEW_W; x++) {
+          if (detail.indexOf(buf[y][x]) >= 0) ink[y][x] = 1;
+        }
+      }
+    }
+
+    return { buf: buf, ink: ink };
+  }
+
+  function overlay(buf, ink, lines) {
+    const innerW = Math.max.apply(null, lines.map(function (line) { return line.length; }));
+    const boxW = innerW + 4;
+    const boxH = lines.length + 2;
+    const x0 = Math.floor((VIEW_W - boxW) / 2);
+    const y0 = Math.floor((VIEW_H - boxH) / 2);
+    for (let j = 0; j < boxH; j++) {
+      for (let i = 0; i < boxW; i++) {
+        let ch = " ";
+        if (j === 0 || j === boxH - 1) ch = (i === 0 || i === boxW - 1) ? "+" : "-";
+        else if (i === 0 || i === boxW - 1) ch = "|";
+        const x = x0 + i;
+        const y = y0 + j;
+        if (x >= 0 && y >= 0 && x < VIEW_W && y < VIEW_H) {
+          buf[y][x] = ch;
+          if (ink) ink[y][x] = 0;
+        }
+      }
+    }
+    lines.forEach(function (line, idx) {
+      const offset = Math.floor((innerW - line.length) / 2);
+      for (let i = 0; i < line.length; i++) {
+        const x = x0 + 2 + offset + i;
+        const y = y0 + 1 + idx;
+        if (x >= 0 && y >= 0 && x < VIEW_W && y < VIEW_H) {
+          buf[y][x] = line[i];
+          if (ink) ink[y][x] = 0;
+        }
+      }
+    });
+  }
+
+  function hudTitle() {
+    const left = " JOGASC  PLATAFORMA ASCII";
+    const right = "RECORDE " + pad(best, 6);
+    const gap = VIEW_W - left.length - right.length;
+    if (gap < 1) return left;
+    return left + " ".repeat(gap) + right;
+  }
+
+  function hudPlay() {
+    const left = " JOGASC  PONTOS " + pad(score, 6) + "  MOEDAS " + pad(coins, 2) + "  VIDAS " + lives + "  TEMPO " + pad(elapsed, 4);
+    let right = muted ? "SEM SOM" : (phase >= 2 ? "FASE 1-2" : "FASE 1-1");
+    if (mode === "pause" && pauseReason === "key") right = "PAUSA";
+    const gap = VIEW_W - left.length - right.length;
+    if (gap < 1) return left.slice(0, VIEW_W);
+    return left + " ".repeat(gap) + right;
+  }
+
+  function footer() {
+    const som = muted ? "OFF" : "ON";
+    return " SETAS MOVE   ESPACO PULA   C COPIA   ESC PAUSA   M SOM:" + som;
+  }
+
+  function endLines(title) {
+    const lines = [
+      title,
+      "PONTOS " + pad(score, 6),
+      "MOEDAS " + pad(coins, 2),
+      "RECORDE " + pad(best, 6),
+    ];
+    if (newRecord) lines.push("NOVO RECORDE");
+    lines.push("ENTER RECOMECA");
+    return lines;
+  }
+
+  function clearLines() {
+    return [
+      "FASE 1 CLARA",
+      "LUZ NO JARDIM",
+      "ENTER SEGUE",
+    ];
+  }
+
+  function buildFrame() {
+    if (mode === "title") return paint(buildTitleBuffer(), null, hudTitle(), footer());
+    const view = buildWorldBuffer();
+    if (mode === "clear") overlay(view.buf, view.ink, clearLines());
+    if (mode === "win") overlay(view.buf, view.ink, endLines("VITORIA"));
+    if (mode === "over") overlay(view.buf, view.ink, endLines("FIM DE JOGO"));
+    const useInk = phase >= 2 ? view.ink : null;
+    return paint(view.buf, useInk, hudPlay(), footer());
+  }
+
+  function render(force) {
+    if (mode === "pause" && !force) return;
+    const frame = buildFrame();
+    const colored = phase >= 2 && mode !== "title";
+    const next = colored ? frame.html : frame.text;
+    if (force || next !== lastHtml) {
+      if (colored) telaEl.innerHTML = frame.html;
+      else telaEl.textContent = frame.text;
+      lastHtml = next;
+      lastFrame = frame.text;
+    }
+  }
+
+  function setStatus(msg) {
+    statusEl.textContent = msg;
+  }
+
+  function syncUI() {
+    const paused = mode === "pause";
+    btnPausa.textContent = paused ? "Continuar" : "Pausar";
+    btnPausa.disabled = mode === "title" || mode === "win" || mode === "over" || mode === "clear";
+    if (paused && pauseReason === "select") {
+      setStatus("Tela parada para você selecionar o texto. Ctrl+C copia. Esc ou Continuar volta ao jogo.");
+    } else if (paused) {
+      setStatus("Jogo pausado. Esc ou Continuar volta. Copiar tela funciona agora.");
+    }
+  }
+
+  function freezeForSelect() {
+    if (mode !== "play" && mode !== "dead") return;
+    resumeMode = mode;
+    mode = "pause";
+    pauseReason = "select";
+    syncUI();
+  }
+
+  function togglePause() {
+    if (mode === "play" || mode === "dead") {
+      resumeMode = mode;
+      mode = "pause";
+      pauseReason = "key";
+      sfx.pause();
+      render(true);
+      syncUI();
+      return;
+    }
+    if (mode === "pause") {
+      mode = resumeMode;
+      sfx.pause();
+      setStatus("");
+      syncUI();
+    }
+  }
+
+  async function copyScreen() {
+    const text = lastFrame || telaEl.textContent || "";
+    const lines = text ? text.split("\n").length : 0;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        setStatus("Tela copiada (" + lines + " linhas). Pode colar em um editor de texto.");
+        return;
+      }
+    } catch (err) {
+      /* tenta o caminho antigo */
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+    area.remove();
+    if (ok) {
+      setStatus("Tela copiada (" + lines + " linhas). Pode colar em um editor de texto.");
+      return;
+    }
+    selectAllScreen();
+    setStatus("Não consegui copiar sozinho. A tela está selecionada: pressione Ctrl+C.");
+  }
+
+  function selectAllScreen() {
+    freezeForSelect();
+    const range = document.createRange();
+    range.selectNodeContents(telaEl);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    if (mode !== "play" && mode !== "dead") {
+      setStatus("Tela selecionada. Ctrl+C copia o texto.");
+    }
+  }
+
+  function startPhase(n, keep) {
+    try { ac(); } catch (err) { /* segue sem som */ }
+    phase = n >= 2 ? 2 : 1;
+    buildWorld();
+    if (!keep) {
+      score = 0;
+      coins = 0;
+      lives = 3;
+      newRecord = false;
+    }
+    elapsed = 0;
+    animTime = 0;
+    camX = 0;
+    shakeT = 0;
+    shakeX = 0;
+    coyote = 0;
+    jumpQueued = 0;
+    jumpCut = false;
+    clearT = 0;
+    checkpoint = { x: 3, y: 15, mark: -1 };
+    player = {
+      x: 3,
+      y: 15,
+      w: 2,
+      h: 3,
+      vx: 0,
+      vy: 0,
+      grounded: false,
+      facing: 1,
+      inv: 1.4,
+    };
+    mode = "play";
+    resumeMode = "play";
+    setStatus(phase >= 2
+      ? "Fase 1-2. A segunda cor marca moedas, flores, janelas e o herói."
+      : "Fase 1-1.");
+    syncUI();
+    render(true);
+  }
+
+  function startGame() {
+    startPhase(1, false);
+  }
+
+  function queueJump() {
+    if (mode === "play") jumpQueued = JUMP_BUFFER;
+  }
+
+  function isPlusKey(e) {
+    return e.key === "+" || e.code === "NumpadAdd";
+  }
+
+  function onKeyDown(e) {
+    if (e.code === "Space") e.preventDefault();
+    if (mode !== "pause" && (e.code === "ArrowUp" || e.code === "ArrowDown" || e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+      e.preventDefault();
+    }
+    if (isPlusKey(e) && plusArmed && !plusDownAt) plusDownAt = performance.now();
+    if (e.repeat) return;
+
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
+      const selected = String(window.getSelection() || "");
+      if (!selected) {
+        e.preventDefault();
+        copyScreen();
+      }
+      return;
+    }
+
+    if (e.code === "KeyC") {
+      copyScreen();
+      return;
+    }
+    if (e.code === "KeyM") {
+      muted = !muted;
+      render(mode === "pause");
+      setStatus(muted ? "Som desligado." : "Som ligado.");
+      return;
+    }
+    if (e.code === "Escape") {
+      if (mode === "title") return;
+      togglePause();
+      return;
+    }
+    if (e.code === "Enter" || e.code === "Space") {
+      if (mode === "clear") {
+        startPhase(2, true);
+        return;
+      }
+      if (mode === "title" || mode === "win" || mode === "over") {
+        startGame();
+        return;
+      }
+      if (mode === "pause" && e.code === "Enter") {
+        togglePause();
+        return;
+      }
+    }
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW" || e.code === "KeyZ") {
+      queueJump();
+    }
+    if (mode === "play") keys.add(e.code);
+  }
+
+  function onKeyUp(e) {
+    keys.delete(e.code);
+    if (isPlusKey(e)) {
+      plusDownAt = 0;
+      plusArmed = true;
+      if (statusEl.textContent.indexOf("Fase 2 em") === 0) setStatus("");
+    }
+    if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW" || e.code === "KeyZ") {
+      jumpCut = true;
+    }
+  }
+
+  telaEl.addEventListener("selectstart", function () {
+    freezeForSelect();
+  });
+
+  btnCopiar.addEventListener("click", function () {
+    btnCopiar.blur();
+    copyScreen();
+  });
+  btnSelecionar.addEventListener("click", function () {
+    btnSelecionar.blur();
+    selectAllScreen();
+  });
+  btnPausa.addEventListener("click", function () {
+    btnPausa.blur();
+    if (mode === "title") return;
+    if (mode === "win" || mode === "over" || mode === "clear") return;
+    togglePause();
+  });
+  btnReiniciar.addEventListener("click", function () {
+    btnReiniciar.blur();
+    startGame();
+  });
+
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden && mode === "play") {
+      resumeMode = "play";
+      mode = "pause";
+      pauseReason = "key";
+      render(true);
+      syncUI();
+    }
+  });
+
+  function watchPlus() {
+    if (!plusDownAt) return;
+    const held = performance.now() - plusDownAt;
+    if (held >= 5000) {
+      plusDownAt = 0;
+      plusArmed = false;
+      startPhase(2, false);
+      return;
+    }
+    const msg = "Fase 2 em " + Math.ceil((5000 - held) / 1000) + "s";
+    if (statusEl.textContent !== msg) setStatus(msg);
+  }
+
+  let lastT = 0;
+  function loop(t) {
+    const dt = Math.min(0.033, lastT ? (t - lastT) / 1000 : 0.016);
+    lastT = t;
+    watchPlus();
+    update(dt);
+    render(false);
+    requestAnimationFrame(loop);
+  }
+
+  window.addEventListener("blur", function () {
+    plusDownAt = 0;
+  });
+
+  syncUI();
+  render(true);
+  requestAnimationFrame(loop);
+})();

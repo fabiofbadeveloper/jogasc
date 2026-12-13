@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JOGASC - plataforma em ASCII</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <section class="monitor" aria-label="Monitor do jogo">
+      <div class="bezel">
+        <div class="brand">
+          <span class="led" aria-hidden="true"></span>
+          <span>JOGASC</span>
+          <span class="model">ASCII-1</span>
+        </div>
+        <div class="screen-wrap">
+          <pre id="tela" spellcheck="false" aria-label="Tela do jogo em caracteres ASCII"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="deck" aria-label="Controles">
+      <div class="buttons">
+        <button id="btn-copiar" type="button">Copiar tela</button>
+        <button id="btn-selecionar" type="button">Selecionar texto</button>
+        <button id="btn-pausa" type="button">Pausar</button>
+        <button id="btn-reiniciar" type="button">Reiniciar</button>
+      </div>
+      <p id="status" role="status"></p>
+      <p class="help">
+        Tudo na tela continua sendo texto. Setas ou A/D correm, Espaço ou Z pulam, Esc pausa.
+        A fase seguinte acende uma segunda cor nos detalhes: moedas, flores, janelas e o herói.
+      </p>
+    </section>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
