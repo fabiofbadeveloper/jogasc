@@ -41,11 +41,11 @@
   ];
   const JUMP = ["_o_", "\\|>", "/ |"];
   const DEAD = [" x ", "\\|/", "/ \\"];
-  const GOOMBA = [
-    ["@ @", "\\~/"],
-    ["@ @", "/~\\"],
+  const PONTEIRO = [
+    [">_<", "{ }"],
+    [">_<", "( )"],
   ];
-  const GOOMBA_FLAT = ["   ", "---"];
+  const PONTEIRO_FLAT = ["   ", "___"];
 
   const telaEl = document.getElementById("tela");
   const statusEl = document.getElementById("status");
@@ -829,8 +829,8 @@
       score += 50;
       spawnPop(tx, ty - 1, "50");
       particles.push(
-        { x: tx, y: ty, vx: -7, vy: -12, life: 0.55, ch: "#" },
-        { x: tx + 0.6, y: ty, vx: 7, vy: -13, life: 0.55, ch: "#" },
+        { x: tx, y: ty, vx: -7, vy: -12, life: 0.55, ch: "H" },
+        { x: tx + 0.6, y: ty, vx: 7, vy: -13, life: 0.55, ch: "H" },
         { x: tx, y: ty + 0.4, vx: -4, vy: -7, life: 0.45, ch: "+" },
         { x: tx + 0.6, y: ty + 0.4, vx: 5, vy: -8, life: 0.45, ch: "+" }
       );
@@ -1279,16 +1279,16 @@
       buf[19][x] = "#";
     }
     blit(buf, 8, 15, STAND);
-    blit(buf, 20, 16, GOOMBA[0]);
-    put(buf, 32, 16, "#");
-    put(buf, 33, 16, "?");
-    put(buf, 34, 16, "#");
+    blit(buf, 20, 16, PONTEIRO[0]);
+    put(buf, 32, 16, "H");
+    put(buf, 33, 16, "!");
+    put(buf, 34, 16, "H");
     blit(buf, 13, 14, ["[J]"]);
     put(buf, 32, 14, "o");
     put(buf, 33, 13, "o");
     put(buf, 34, 14, "o");
-    put(buf, 44, 15, "[");
-    put(buf, 45, 15, "]");
+    put(buf, 44, 15, "/");
+    put(buf, 45, 15, "\\");
     put(buf, 44, 16, "|");
     put(buf, 45, 16, "|");
     put(buf, 44, 17, "|");
@@ -1306,16 +1306,17 @@
       const frame = Math.floor(animTime * 6 + x) % 4;
       return "oO*O"[frame];
     }
-    if (ch === "B" || ch === "#") return "#";
-    if (ch === "?" || ch === "L") return "?";
-    if (ch === "X") return "X";
+    if (ch === "B") return "H";
+    if (ch === "#") return "#";
+    if (ch === "?" || ch === "L") return "!";
+    if (ch === "X") return ":";
     if (ch === "=") return "=";
     if (ch === "^") return "^";
     if (ch === "+") return x === checkpoint.mark ? "*" : "+";
     if (ch === '"') return '"';
     if (ch === "T") {
       const left = x > 0 && (world[y][x - 1] === "T" || world[y][x - 1] === "I");
-      return left ? "]" : "[";
+      return left ? "\\" : "/";
     }
     if (ch === "I") return "|";
     return " ";
@@ -1439,9 +1440,9 @@
     enemies.forEach(function (e) {
       if (e.alive) {
         const frame = Math.floor(animTime * 6) % 2;
-        worldBlit(e.x, e.y, GOOMBA[frame], true);
+        worldBlit(e.x, e.y, PONTEIRO[frame], true);
       } else {
-        worldBlit(e.x, e.y, GOOMBA_FLAT, true);
+        worldBlit(e.x, e.y, PONTEIRO_FLAT, true);
       }
     });
 
@@ -1467,6 +1468,15 @@
           if (detail.indexOf(buf[y][x]) >= 0) ink[y][x] = 1;
         }
       }
+      enemies.forEach(function (e) {
+        const ox = Math.round(e.x) - origin;
+        const oy = Math.round(e.y) + 1;
+        if (oy < 0 || oy >= VIEW_H) return;
+        for (let c = 0; c < 3; c++) {
+          const sx = ox + c;
+          if (sx >= 0 && sx < VIEW_W) ink[oy][sx] = 0;
+        }
+      });
     }
 
     return { buf: buf, ink: ink };
