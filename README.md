@@ -27,7 +27,7 @@ Toque em **Jogar**. Segure ◀ ou ▶ com um dedo e use **Pular** com o outro. V
 
 Abra **Recordes e conquistas por fase** para ver o melhor tempo geral e o melhor tempo com a palavra completa. O cronômetro inclui o tempo de recuperação ao perder vidas e para durante as pausas. A estrela ★ marca uma fase concluída com todas as letras e sem perder vidas. Os dados ficam no navegador. Se o armazenamento estiver bloqueado, valem apenas pela sessão.
 
-Segure a tecla **+** por cinco segundos para treinar a partir da segunda fase. Os tempos de treino aparecem em linhas separadas e não rendem estrelas nem alteram o recorde de pontos da campanha.
+Segure **+** por cinco segundos para treinar na fase 2. Na fase 2, solte e segure **+** de novo por cinco segundos para ir à fase 3. Soltar antes do fim da contagem cancela o atalho. Os tempos de treino aparecem em linhas separadas e não rendem estrelas nem alteram o recorde de pontos da campanha.
 
 ## Teste
 

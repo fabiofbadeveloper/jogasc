@@ -98,8 +98,7 @@
   let result = "";
   const times = new Map();
   let clearT = 0;
-  let plusDownAt = 0;
-  let plusArmed = true;
+  let plusHold = null;
   let flowers = [];
   let lanterns = [];
   let windows = [];
@@ -1650,6 +1649,7 @@
   }
 
   function startPhase(n, keep) {
+    plusHold = null;
     try { ac(); } catch (err) { /* segue sem som */ }
     phase = n;
     telaEl.classList.toggle("library", phase === 3);
@@ -1749,8 +1749,10 @@
     if (mode !== "pause" && (e.code === "ArrowUp" || e.code === "ArrowDown" || e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
     }
-    if (isPlusKey(e) && !e.ctrlKey && !e.metaKey && plusArmed && !plusDownAt) plusDownAt = performance.now();
     if (e.repeat) return;
+    if (isPlusKey(e) && !e.ctrlKey && !e.metaKey && !plusHold) {
+      plusHold = { code: e.code, start: performance.now(), target: phase === 2 ? 3 : 2 };
+    }
 
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
       const selected = String(window.getSelection() || "");
@@ -1789,10 +1791,8 @@
 
   function onKeyUp(e) {
     keys.delete(e.code);
-    if (isPlusKey(e)) {
-      plusDownAt = 0;
-      plusArmed = true;
-      if (statusEl.textContent.indexOf("Fase 2 em") === 0) setStatus("");
+    if (plusHold && e.code === plusHold.code) {
+      cancelPlus();
     }
     if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW" || e.code === "KeyZ") {
       jumpCut = true;
@@ -1828,8 +1828,7 @@
   function loseFocus() {
     resetInput();
     lastT = 0;
-    plusDownAt = 0;
-    plusArmed = true;
+    cancelPlus();
     if (mode === "play" || mode === "dead" || mode === "clear") {
       pauseGame();
     }
@@ -1839,16 +1838,19 @@
     if (document.hidden) loseFocus();
   });
 
+  function cancelPlus() {
+    if (plusHold && statusEl.textContent.startsWith("Fase " + plusHold.target + " em ")) setStatus("");
+    plusHold = null;
+  }
+
   function watchPlus() {
-    if (!plusDownAt) return;
-    const held = performance.now() - plusDownAt;
+    if (!plusHold) return;
+    const held = performance.now() - plusHold.start;
     if (held >= 5000) {
-      plusDownAt = 0;
-      plusArmed = false;
-      startPhase(2, false);
+      startPhase(plusHold.target, false);
       return;
     }
-    const msg = "Fase 2 em " + Math.ceil((5000 - held) / 1000) + "s";
+    const msg = "Fase " + plusHold.target + " em " + Math.ceil((5000 - held) / 1000) + "s";
     if (statusEl.textContent !== msg) setStatus(msg);
   }
 

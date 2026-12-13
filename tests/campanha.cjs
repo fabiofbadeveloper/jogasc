@@ -21,9 +21,10 @@ function element() {
   return { addEventListener() {}, append() {}, replaceChildren() {}, classList: { toggle() {} } };
 }
 const screen = element();
+const status = element();
 const document = {
   ...element(),
-  getElementById: id => id === "tela" ? screen : element(),
+  getElementById: id => id === "tela" ? screen : id === "status" ? status : element(),
   createElement: element,
   querySelector: element,
   querySelectorAll: () => [],
@@ -31,6 +32,7 @@ const document = {
 const window = { addEventListener: (key, fn) => handlers[key] = fn };
 vm.runInNewContext(fs.readFileSync(require.resolve("../game.js"), "utf8"), {
   document, window, requestAnimationFrame: fn => frame = fn, setTimeout() {}, localStorage,
+  performance: { now: () => t },
 });
 
 const press = code => handlers.keydown({ code, preventDefault() {} });
@@ -53,3 +55,24 @@ for (const [i, route] of routes.entries()) {
 }
 assert.match(screen.innerHTML, /VITORIA/);
 assert(Number(data.get("jogasc-best")) > 0);
+
+press("Enter");
+press("NumpadAdd");
+frame(t += 5000);
+assert.match(screen.innerHTML, /TREINO FASE 1-2/);
+handlers.keydown({ code: "NumpadAdd", repeat: true });
+frame(t += 5100);
+assert.match(screen.innerHTML, /TREINO FASE 1-2/);
+handlers.keyup({ code: "NumpadAdd" });
+const plus = { code: "Equal", key: "+" };
+handlers.keydown(plus);
+frame(t += 4999);
+assert.equal(status.textContent, "Fase 3 em 1s");
+handlers.keyup({ code: "Equal", key: "=" });
+frame(t += 100);
+assert.equal(status.textContent, "");
+assert.match(screen.innerHTML, /TREINO FASE 1-2/);
+handlers.keydown(plus);
+frame(t += 5000);
+assert.match(screen.innerHTML, /TREINO FASE 1-3/);
+console.log("Atalhos de treino e cancelamento verificados.");
