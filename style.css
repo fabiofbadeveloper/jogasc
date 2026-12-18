@@ -154,12 +154,62 @@ button:disabled {
   font-weight: 600;
 }
 
+#tela .ink3 {
+  color: #ff9ec8;
+}
+
+#tela .ink4 {
+  color: #7dffe8;
+}
+
 #tela.library {
   color: #b4e5ff;
 }
 
 #tela.library .ink2 {
   color: #ffce80;
+}
+
+#tela.vitral {
+  color: #f4eaff;
+}
+
+#tela.vitral .ink2 {
+  color: #ffe08a;
+}
+
+#tela.vitral .ink3 {
+  color: #ff8eb8;
+}
+
+#tela.vitral .ink4 {
+  color: #7dffe8;
+}
+
+#tela .ink3::selection,
+#tela .ink4::selection,
+#tela.vitral::selection {
+  background: #ffe08a;
+  color: #140818;
+}
+
+.screen-wrap:has(#tela.vitral) {
+  background: #140818;
+  box-shadow: inset 0 0 54px rgba(190, 110, 255, 0.2);
+}
+
+body:has(#tela.vitral) {
+  background: radial-gradient(ellipse at top, #301838 0%, #100810 58%);
+}
+
+body:has(#tela.vitral) .led {
+  background: #e7b0ff;
+  box-shadow: 0 0 8px #e7b0ff;
+}
+
+body:has(#tela.vitral) .bezel {
+  background: linear-gradient(180deg, #3a2a40 0%, #261c2c 40%, #140e18 100%);
+  border-color: #52405c;
 }
 
 details {
@@ -196,6 +246,16 @@ th:first-child, td:first-child {
 
 .screen-wrap {
   container-type: inline-size;
+}
+
+.gamepad:not(.solving) [data-action="up"],
+.gamepad:not(.solving) [data-action="down"],
+.gamepad.solving [data-action="jump"] {
+  display: none;
+}
+
+.gamepad.solving button {
+  flex: 1;
 }
 
 @media (max-width: 900px), (any-pointer: coarse) {

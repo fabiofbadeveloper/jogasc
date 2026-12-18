@@ -10,12 +10,15 @@
   const VIEW_H = 20;
   const WORLD_H = 20;
   const WORD = "JOGASC";
-  const STAGES = ["Vale verde", "Luz no jardim", "Biblioteca"];
+  const STAGES = ["Vale verde", "Luz no jardim", "Biblioteca", "Vitral"];
   const LETTER_SPOTS = {
     1: [[12, 13], [69, 11], [119, 10], [193, 9], [244, 9], [296, 11]],
     2: [[14, 13], [81, 10], [144, 9], [238, 10], [348, 9], [439, 10]],
     3: [[14, 16], [68, 7], [103, 16], [169, 6], [218, 16], [289, 7]],
+    4: [[16, 16], [102, 11], [156, 8], [214, 11], [302, 10], [410, 10]],
   };
+  const VITRAL_GATE = 430;
+  const VITRAL_TERMINAL = 446;
   const BRIDGES = [
     { key: "J", x: 21, y: 14, width: 14 },
     { key: "G", x: 110, y: 18, width: 22 },
@@ -46,6 +49,59 @@
     [">_<", "( )"],
   ];
   const PONTEIRO_FLAT = ["   ", "___"];
+  const GUARDIAO = [
+    [
+      " \\^_^/ ",
+      "( o o )",
+      "/|___|\\",
+      "  | |  ",
+    ],
+    [
+      " \\^_^/ ",
+      "( O O )",
+      "/|___|\\",
+      "  / \\  ",
+    ],
+  ];
+  const GUARDIAO_HIT = [
+    " \\*_*/ ",
+    "( x x )",
+    "/|~~~|\\",
+    "  | |  ",
+  ];
+  const GUARDIAO_FIM = [
+    " \\   / ",
+    "  x x  ",
+    "  ~~~  ",
+    "       ",
+  ];
+  const ROSE = [
+    "  _+_  ",
+    " /| |\\ ",
+    "( * * )",
+    " \\| |/ ",
+    "  \\_/  ",
+  ];
+  const ROSE_GRANDE = [
+    "    _+_    ",
+    "   /| |\\   ",
+    "  / * * \\  ",
+    " ( * + * ) ",
+    "  \\ * * /  ",
+    "   \\| |/   ",
+    "    \\_/    ",
+  ];
+  const PANE = [
+    ".-----.",
+    "|* + *|",
+    ":  *  :",
+    "'-----'",
+  ];
+  const ARCH = [
+    "  ___  ",
+    " /   \\ ",
+    "|     |",
+  ];
 
   const telaEl = document.getElementById("tela");
   const statusEl = document.getElementById("status");
@@ -67,7 +123,7 @@
   let bumps = new Map();
   let clouds = [];
   let bushes = [];
-  let flagX = 9999;
+  let terminalX = 9999;
 
   let mode = "title";
   let resumeMode = "play";
@@ -105,6 +161,12 @@
   let stars = [];
   let fireflies = [];
   let vines = [];
+  let panes = [];
+  let arches = [];
+  let roses = [];
+  let motes = [];
+  let mosaic = [];
+  let shafts = [];
   let audioCtx = null;
 
   function formatTime(cs) {
@@ -113,7 +175,7 @@
   }
 
   function stageTimes(n, training) {
-    const key = "jogasc-times-" + (training ? "practice-" : "run-") + n;
+    const key = "jogasc-times-" + (training ? "practice-" : "run-") + n + (n === 1 ? "-256" : "");
     if (!times.has(key)) {
       let data;
       try { data = JSON.parse(localStorage.getItem(key)); } catch (err) { /* sessão local */ }
@@ -238,6 +300,11 @@
       });
     },
     pause: function () { tone(440, 0.05, "square", 0.03); },
+    glass: function () {
+      [1046, 1318, 1568, 2093].forEach(function (freq, i) {
+        setTimeout(function () { tone(freq, 0.1, "square", 0.04); }, i * 70);
+      });
+    },
   };
 
   function pad(n, size) {
@@ -304,10 +371,17 @@
     stars = [];
     fireflies = [];
     vines = [];
+    panes = [];
+    arches = [];
+    roses = [];
+    motes = [];
+    mosaic = [];
+    shafts = [];
   }
 
   function buildWorld() {
-    if (phase === 3) buildPhase3();
+    if (phase === 4) buildPhase4();
+    else if (phase === 3) buildPhase3();
     else if (phase === 2) buildPhase2();
     else buildPhase1();
     letters = LETTER_SPOTS[phase].map(function ([x, y], i) {
@@ -459,11 +533,9 @@
     set(286, 17, "+");
     for (let x = 294; x <= 298; x++) set(x, 17, "^");
 
-    // Zona 4: piramide final, bandeira e castelo.
+    // Zona 4: piramide e terminal.
     pyramid(308, 5);
-    set(326, 17, "F");
-    flagX = 326;
-    castle(grid, set, 332);
+    terminalX = 326;
 
     for (let x = 2; x < W - 2; x += 7) {
       if (grid[17][x] === " " && grid[18][x] === "=") grid[17][x] = '"';
@@ -655,11 +727,7 @@
 
     set(452, 17, "+");
     pyramid(470, 5);
-    set(496, 17, "F");
-    flagX = 496;
-    castle(grid, set, 504);
-    windows.push({ x: 506, y: 13 });
-    windows.push({ x: 508, y: 13 });
+    terminalX = 496;
 
     lanterns.push(
       { x: 48, y: 15 },
@@ -722,7 +790,7 @@
     bumps.clear();
     enemies = [];
     WORLD_W = 362;
-    flagX = 337;
+    terminalX = 337;
     world = Array.from({ length: WORLD_H }, () => Array(WORLD_W).fill(" "));
     world[18].fill("=");
     world[19].fill("#");
@@ -747,29 +815,185 @@
     for (const x of [24, 57, 78, 154, 183, 278, 301]) world[11].fill("o", x, x + 4);
     for (const x of [89, 197, 266, 322]) world[12].fill("o", x - 1, x + 2);
     for (const x of [36, 144, 204, 307]) addGoomba(x, 18);
-    castle(world, setCell, 345);
   }
 
-  function castle(grid, set, x) {
-    for (let y = 11; y <= 17; y++) {
-      set(x, y, "#");
-      set(x + 6, y, "#");
+  function buildPhase4() {
+    clearDecor();
+    clouds = [];
+    bushes = [];
+    particles = [];
+    pops = [];
+    bumps.clear();
+    enemies = [];
+    const W = 472;
+    const H = WORLD_H;
+    WORLD_W = W;
+    terminalX = 9999;
+    const grid = Array.from({ length: H }, function () {
+      return Array(W).fill(" ");
+    });
+
+    function set(x, y, ch) {
+      if (x >= 0 && x < W && y >= 0 && y < H) grid[y][x] = ch;
     }
-    for (let i = 0; i <= 6; i++) set(x + i, 11, "#");
-    set(x, 10, "#");
-    set(x + 1, 10, "#");
-    set(x + 3, 10, "#");
-    set(x + 5, 10, "#");
-    set(x + 6, 10, "#");
-    for (let y = 12; y <= 17; y++) {
-      for (let i = 1; i <= 5; i++) set(x + i, y, "#");
+
+    function fill(x, y, w, h, ch) {
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) set(x + i, y + j, ch);
+      }
     }
-    set(x + 3, 15, " ");
-    set(x + 3, 16, " ");
-    set(x + 3, 17, " ");
-    set(x + 2, 17, "#");
-    set(x + 4, 17, "#");
-    void grid;
+
+    function pit(a, b) {
+      for (let x = a; x <= b; x++) {
+        set(x, 18, " ");
+        set(x, 19, " ");
+      }
+    }
+
+    function pipe(x, height) {
+      const top = 18 - height;
+      for (let y = top; y <= 17; y++) {
+        const ch = y === top ? "T" : "I";
+        set(x, y, ch);
+        set(x + 1, y, ch);
+      }
+    }
+
+    for (let x = 0; x < W; x++) {
+      set(x, 18, "=");
+      set(x, 19, "#");
+    }
+
+    // Pórtico: a primeira letra fica no caminho, sob o friso de vitrais.
+    set(20, 13, "?");
+    set(21, 13, "B");
+    set(22, 13, "?");
+    set(23, 13, "B");
+    set(24, 13, "?");
+    for (let i = 0; i < 5; i++) set(20 + i, 10, "o");
+    pipe(56, 3);
+    set(66, 17, "+");
+
+    pit(74, 81);
+    [[72, 16], [73, 15], [74, 14], [75, 13], [76, 12], [77, 12], [78, 13], [79, 14], [80, 15]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+
+    // Galeria da letra O: dá para correr por baixo ou subir no altar.
+    fill(96, 14, 16, 1, "#");
+    for (let i = 0; i < 8; i++) set(98 + i, 12, "o");
+    set(108, 14, "?");
+    set(114, 17, "+");
+
+    // Claraboia: três lâminas de vidro sobem até a letra G.
+    pit(122, 167);
+    fill(123, 15, 14, 1, "=");
+    fill(139, 13, 12, 1, "=");
+    fill(153, 11, 12, 1, "=");
+    for (let i = 0; i < 8; i++) set(154 + i, 9, "o");
+    set(158, 6, "L");
+    fill(166, 14, 8, 1, "=");
+    for (let i = 0; i < 4; i++) vines.push({ x: 150 + i * 3, y: 12, len: 3, tone: 3 });
+    set(184, 17, "+");
+
+    for (let x = 197; x <= 201; x++) set(x, 17, "^");
+    [[194, 15], [195, 14], [196, 13], [197, 12], [198, 12], [199, 13], [200, 14], [201, 15]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+    fill(210, 14, 14, 1, "#");
+    for (let i = 0; i < 6; i++) set(212 + i, 12, "o");
+    set(220, 14, "?");
+    pipe(232, 4);
+    set(242, 17, "+");
+
+    pit(248, 258);
+    fill(251, 15, 6, 1, "=");
+    set(252, 13, "o");
+    set(253, 12, "o");
+    set(254, 13, "o");
+    set(270, 17, "+");
+
+    pit(286, 310);
+    fill(289, 15, 6, 1, "=");
+    fill(298, 13, 9, 1, "=");
+    for (let i = 0; i < 6; i++) set(299 + i, 11, "o");
+    for (let x = 319; x <= 323; x++) set(x, 17, "^");
+    [[316, 15], [317, 14], [318, 13], [319, 12], [320, 12], [321, 13], [322, 14], [323, 15]].forEach(function (p) {
+      set(p[0], p[1], "o");
+    });
+    fill(332, 14, 12, 1, "#");
+    for (let i = 0; i < 5; i++) set(334 + i, 12, "o");
+    set(348, 17, "+");
+    pipe(356, 3);
+
+    // A soleira é alta o bastante para o herói e baixa demais para o guardião.
+    pipe(392, 4);
+    set(400, 17, "+");
+    fill(406, 13, 12, 1, "#");
+    for (let i = 0; i < 6; i++) set(407 + i, 11, "o");
+
+    for (let y = 8; y <= 17; y++) {
+      set(VITRAL_GATE, y, "#");
+      set(VITRAL_GATE + 1, y, "#");
+    }
+    for (let i = 0; i < 6; i++) set(436 + i, 16, "o");
+
+    let pane = 0;
+    for (let x = 4; x <= 342; x += 26) {
+      panes.push({ x: x, y: 0, tone: (pane % 3) + 1 });
+      pane++;
+    }
+    panes.push({ x: 378, y: 0, tone: 1 });
+    panes.push({ x: 424, y: 0, tone: 3 });
+    [
+      [30, 4, 2],
+      [104, 4, 1],
+      [176, 3, 3],
+      [220, 4, 2],
+      [340, 4, 1],
+    ].forEach(function (r) {
+      roses.push({ x: r[0], y: r[1], tone: r[2], big: false });
+    });
+    roses.push({ x: 404, y: 1, tone: 2, big: true });
+    [8, 64, 140, 236, 320].forEach(function (x) {
+      arches.push({ x: x, y: 6 });
+    });
+    arches.push({ x: VITRAL_GATE - 3, y: 5 });
+    [48, 88, 190, 266, 360].forEach(function (x, i) {
+      shafts.push({ x: x, y: 4, len: 3, tone: (i % 3) + 1 });
+    });
+    for (let i = 0; i < 14; i++) stars.push({ x: 16 + i * 26, y: 1, n: i * 2, tone: (i % 3) + 1 });
+    for (let i = 0; i < 20; i++) {
+      motes.push({
+        x: 18 + (i * 23) % 450,
+        y: 4 + (i % 4),
+        p: i * 0.9,
+        s: 0.7 + (i % 3) * 0.25,
+        tone: (i % 3) + 1,
+      });
+    }
+    for (let x = 6; x < W - 3; x += 5) {
+      if (grid[16][x] !== " " || grid[17][x] !== " " || grid[18][x] !== "=") continue;
+      const tone = [2, 1, 3][Math.floor(x / 5) % 3];
+      mosaic.push({ x: x, y: 17, ch: "*o."[Math.floor(x / 5) % 3], tone: tone });
+      if (x % 15 === 6 && grid[15][x] === " ") flowers.push({ x: x, y: 16, tone: 2 });
+    }
+    let lamp = 0;
+    for (let x = 14; x < W - 4; x += 28) {
+      if (grid[15][x] !== " " || grid[16][x] !== " " || grid[17][x] !== " " || grid[18][x] !== "=") continue;
+      lanterns.push({ x: x, y: 16, tone: (lamp % 3) + 1 });
+      lamp++;
+    }
+
+    world = grid;
+    addGoomba(46, 18);
+    addGoomba(104, 14);
+    addGoomba(214, 14);
+    addGoomba(370, 18);
+    addBoss(422, 18);
+    particles = [];
+    pops = [];
+    bumps = new Map();
   }
 
   function addGoomba(x, floorY) {
@@ -792,8 +1016,54 @@
     });
   }
 
+  function addBoss(x, floorY) {
+    enemies.push({
+      x: x,
+      y: floorY - 4,
+      w: 5,
+      h: 4,
+      vx: -3.2,
+      vy: 0,
+      alive: true,
+      squash: 0,
+      grounded: false,
+      spawnX: x,
+      spawnY: floorY - 4,
+      boss: true,
+      hp: 3,
+      maxHp: 3,
+      hurt: 0,
+      hop: 1.5,
+    });
+  }
+
   function spawnPop(x, y, text) {
     pops.push({ x: x, y: y, vy: -4, life: 0.7, text: text });
+  }
+
+  function glassBurst(x, y, n) {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x: x + 2,
+        y: y + 1,
+        vx: (i - n / 2) * 3,
+        vy: -7 - (i % 4) * 2,
+        life: 0.5,
+        ch: "*o+"[i % 3],
+        tone: (i % 3) + 1,
+      });
+    }
+  }
+
+  function openVitral() {
+    for (let y = 15; y <= 17; y++) {
+      setCell(VITRAL_GATE, y, " ");
+      setCell(VITRAL_GATE + 1, y, " ");
+    }
+    terminalX = VITRAL_TERMINAL;
+    spawnPop(VITRAL_GATE - 6, 12, "VITRAL ABERTO");
+    glassBurst(VITRAL_GATE - 1, 13, 10);
+    sfx.glass();
   }
 
   function addCoin(n, x, y) {
@@ -955,15 +1225,144 @@
       if (!e.alive) return;
       e.x = e.spawnX;
       e.y = e.spawnY;
-      e.vx = -3.15;
+      e.vx = e.boss ? -3.2 : -3.15;
       e.vy = 0;
       e.grounded = false;
+      if (e.boss) {
+        e.hp = e.maxHp;
+        e.hurt = 0;
+        e.hop = 1.5;
+      }
     });
     mode = "play";
   }
 
+  function terminalArt(n) {
+    const labels = ["BYTE 256", "SEMENTES", "ARQUIVO ", "PRISMA  "];
+    const pulse = Math.floor(animTime * 3) % 3;
+    return [
+      "  .----------.",
+      "  | " + labels[n - 1] + " |",
+      "  | > " + ["_     ", "__    ", "___   "][pulse] + " |",
+      "  '----..----'",
+      " >>   _||_",
+      "    /______\\",
+    ];
+  }
+
+  let puzzle = null;
+  const directionKeys = {
+    ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
+    ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
+  };
+
+  function startPuzzle() {
+    cancelPlus();
+    mode = "puzzle";
+    puzzle = { cells: Array(16).fill(0), moves: 0, stuck: false, last: -1 };
+    addTile();
+    addTile();
+    puzzle.last = -1;
+    sfx.mark();
+    setStatus("BYTE 256 · Use as quatro setas ou WASD para juntar números iguais.");
+    syncUI();
+  }
+
+  function addTile() {
+    const empty = [];
+    puzzle.cells.forEach((value, i) => { if (!value) empty.push(i); });
+    const index = empty[Math.floor(Math.random() * empty.length)];
+    puzzle.cells[index] = Math.random() < 0.9 ? 2 : 4;
+    puzzle.last = index;
+  }
+
+  // Lê cada linha ou coluna a partir da borda para onde as peças deslizam.
+  function slide(cells, direction) {
+    const vertical = direction === "up" || direction === "down";
+    const reverse = direction === "right" || direction === "down";
+    const next = Array(16).fill(0);
+    for (let line = 0; line < 4; line++) {
+      const index = offset => {
+        const pos = reverse ? 3 - offset : offset;
+        return vertical ? pos * 4 + line : line * 4 + pos;
+      };
+      const values = [0, 1, 2, 3].map(i => cells[index(i)]).filter(Boolean);
+      let dest = 0;
+      for (let i = 0; i < values.length; i++) {
+        let value = values[i];
+        if (value === values[i + 1]) {
+          value *= 2;
+          i++;
+        }
+        next[index(dest++)] = value;
+      }
+    }
+    return next.some((v, i) => cells[i] !== v) ? next : null;
+  }
+
+  function movePuzzle(direction) {
+    if (puzzle.stuck) return;
+    const next = slide(puzzle.cells, direction);
+    if (!next) return;
+    puzzle.moves++;
+    puzzle.cells = next;
+    if (next.includes(256)) {
+      puzzle.last = -1;
+      setStatus("256 formado! Acesso ao jardim liberado.");
+      win();
+      return;
+    }
+    addTile();
+    if (!next.includes(0) && !slide(next, "left") && !slide(next, "up")) {
+      puzzle.stuck = true;
+      sfx.bump();
+      setStatus("Sem movimentos. Pressione Enter ou toque em Tentar para repetir só o desafio.");
+      syncUI();
+    } else {
+      tone(180 + 45 * Math.log2(Math.max(...next)), 0.06, "square", 0.025);
+    }
+  }
+
+  function puzzleFrame() {
+    const buf = blank();
+    const bestTile = Math.max(...puzzle.cells);
+    const level = Math.log2(bestTile);
+    const done = bestTile === 256;
+    const edge = "+---------".repeat(4) + "+";
+    for (let row = 0; row <= 4; row++) blit(buf, 2, 1 + row * 4, [edge]);
+    puzzle.cells.forEach((value, i) => {
+      const x = 2 + i % 4 * 10;
+      const y = 2 + Math.floor(i / 4) * 4;
+      const label = !value ? "." : i === puzzle.last ? "[" + value + "]" : String(value);
+      blit(buf, x, y, ["|         |", "|         |", "|         |"]);
+      blit(buf, x + 5 - Math.floor(label.length / 2), y + 1, [label]);
+    });
+    blit(buf, 46, 1, [
+      "  ___   ___    __ ",
+      " |__ \\ | __|  / / ",
+      "  / /  |__ \\ / _ \\",
+      " /___| |___/ \\___/",
+      "",
+      "SINAL  [" + "#".repeat(level) + ".".repeat(8 - level) + "]",
+      "MAIOR PECA   " + bestTile,
+      "MOVIMENTOS   " + puzzle.moves,
+      "",
+      "----------------------------",
+      ...(done ? ["ACESSO LIBERADO", "LETRAS [" + wordProgress() + "]", "A SEGUIR: LUZ NO JARDIM"]
+        : puzzle.stuck ? ["SEM MOVIMENTOS", "ENTER OU TENTAR", "SUAS VIDAS ESTAO A SALVO"]
+        : ["DESLIZE AS PECAS", "JUNTE PARES IGUAIS", "2 + 2 = 4   ...   ATE 256"]),
+      "",
+      "[ ] PECA NOVA",
+    ]);
+    if (done) centerOn(buf, 19, result);
+    const title = mode === "pause" ? "PAUSA" : "BYTE 256";
+    const footer = done ? " ENTER OU SEGUIR PARA ENTRAR NO JARDIM" :
+      " SETAS OU WASD MOVEM    R REINICIA O PAINEL    ESC PAUSA    C COPIA";
+    return paint(buf, null, " JOGASC  /  VALE VERDE  /  " + title + "       VIDAS " + lives + "    TEMPO " + pad(elapsed, 4), footer);
+  }
+
   function win() {
-    if (mode !== "play") return;
+    if (phase === 1 && !puzzle?.cells.includes(256)) return;
     score += 1000;
     sfx.win();
     finishStage();
@@ -1023,6 +1422,17 @@
         return;
       }
       if (e.x > Math.round(camX) + VIEW_W + 1) return;
+      if (e.boss) {
+        if (e.hurt > 0) e.hurt -= dt;
+        else if (e.grounded) {
+          e.hop -= dt;
+          if (e.hop <= 0) {
+            e.vy = -9;
+            e.grounded = false;
+            e.hop = 1.8;
+          }
+        }
+      }
       if (e.grounded) {
         const dir = Math.sign(e.vx) || -1;
         const ahead = dir > 0 ? Math.floor(e.x + e.w + 0.02) : Math.floor(e.x - 0.02);
@@ -1030,9 +1440,15 @@
         if (!solidAt(ahead, foot)) e.vx *= -1;
       }
       const hitWall = moveX(e, e.vx * dt, false);
-      moveY(e, false);
+      moveY(e, !!e.boss);
       if (hitWall) e.vx *= -1;
-      if (e.y > WORLD_H + 4) e.alive = false;
+      if (e.y > WORLD_H + 4) {
+        if (e.boss) {
+          e.x = e.spawnX;
+          e.y = e.spawnY;
+          e.vy = 0;
+        } else e.alive = false;
+      }
     });
 
     if (mode === "play") {
@@ -1040,15 +1456,34 @@
         const e = enemies[i];
         if (!e.alive) continue;
         if (!overlap(player, e)) continue;
+        if (e.boss && e.hurt > 0) continue;
         const fromAbove = player.vy > 0 && (player.y + player.h) < e.y + e.h * 0.8;
         if (fromAbove) {
-          e.alive = false;
-          e.squash = 0.5;
-          player.vy = -14;
           player.grounded = false;
-          score += 100;
-          spawnPop(e.x, e.y - 1, "100");
-          sfx.stomp();
+          player.vy = e.boss ? -16 : -14;
+          if (e.boss) {
+            e.hp -= 1;
+            e.hurt = 0.7;
+            e.vx = Math.sign(e.vx || -1) * Math.min(6.4, Math.abs(e.vx) + 1.6);
+            score += 200;
+            shakeT = 0.16;
+            if (e.hp <= 0) {
+              e.alive = false;
+              e.squash = 0.9;
+              spawnPop(e.x - 1, e.y - 1, "QUEBRA");
+              openVitral();
+            } else {
+              glassBurst(e.x, e.y, 4);
+              spawnPop(e.x, e.y - 1, "200");
+              sfx.stomp();
+            }
+          } else {
+            e.alive = false;
+            e.squash = 0.5;
+            score += 100;
+            spawnPop(e.x, e.y - 1, "100");
+            sfx.stomp();
+          }
         } else {
           hurt();
           break;
@@ -1083,8 +1518,9 @@
       }
     }
 
-    if (mode === "play" && player.x < flagX + 2 && player.x + player.w > flagX && player.y < 19) {
-      win();
+    if (mode === "play" && player.grounded && player.x + player.w > terminalX) {
+      if (phase === 1) startPuzzle();
+      else win();
     }
 
     enemies = enemies.filter(function (e) { return e.alive || e.squash > 0; });
@@ -1128,7 +1564,7 @@
       if (clearT <= 0) startPhase(phase + 1, true);
       return;
     }
-    if (mode === "pause" || mode === "title" || mode === "win" || mode === "over") return;
+    if (mode === "puzzle" || mode === "pause" || mode === "title" || mode === "win" || mode === "over") return;
 
     animTime += dt;
 
@@ -1188,7 +1624,8 @@
       while (j < chars.length && (inks ? inks[j] : 0) === tone) j++;
       let chunk = "";
       for (let k = i; k < j; k++) chunk += escChar(chars[k]);
-      html += tone ? '<span class="ink2">' + chunk + "</span>" : chunk;
+      const inkClass = tone === 1 ? "ink2" : tone === 2 ? "ink3" : tone === 3 ? "ink4" : "";
+      html += inkClass ? '<span class="' + inkClass + '">' + chunk + "</span>" : chunk;
       i = j;
     }
     return html;
@@ -1293,10 +1730,7 @@
     put(buf, 45, 16, "|");
     put(buf, 44, 17, "|");
     put(buf, 45, 17, "|");
-    for (let y = 13; y <= 17; y++) put(buf, 58, y, "|");
-    put(buf, 59, 13, ">");
-    put(buf, 59, 14, ">");
-    blit(buf, 64, 13, ["  __  ", " (  ) "]);
+    blit(buf, 55, 12, terminalArt(1));
     return buf;
   }
 
@@ -1374,7 +1808,20 @@
 
     stars.forEach(function (s) {
       const twinkle = Math.floor(animTime * 2 + s.n) % 6 === 0 ? "*" : ".";
-      worldPut(s.x, s.y, twinkle, accent);
+      worldPut(s.x, s.y, twinkle, s.tone || accent);
+    });
+
+    panes.forEach(function (p) {
+      worldBlit(p.x, p.y, PANE, false, p.tone);
+    });
+    roses.forEach(function (r) {
+      worldBlit(r.x, r.y, r.big ? ROSE_GRANDE : ROSE, false, r.tone);
+    });
+    arches.forEach(function (a) {
+      worldBlit(a.x, a.y, ARCH, false, 1);
+    });
+    shafts.forEach(function (s) {
+      for (let i = 0; i < s.len; i++) worldPut(s.x, s.y + i, "|", s.tone);
     });
 
     for (let sy = 0; sy < VIEW_H; sy++) {
@@ -1388,7 +1835,12 @@
         const g = glyph(ch, wx, wy);
         if (!g || g === " ") continue;
         let tone = 0;
-        if (accent && (ch === "o" || ch === "^" || ch === "+" || ch === "T")) tone = 1;
+        if (phase === 4) {
+          if (ch === "o") tone = [1, 2, 3][wx % 3];
+          else if (ch === "^" || ch === "B") tone = 2;
+          else if (ch === "+" || ch === "?" || ch === "L" || ch === "X") tone = 1;
+          else if (ch === "T" || ch === "I" || (ch === "=" && wy < 18)) tone = 3;
+        } else if (accent && (ch === "o" || ch === "^" || ch === "+" || ch === "T")) tone = 1;
         const bumping = bumps.has(wy + "," + wx);
         if (bumping && sy > 0) {
           buf[sy - 1][sx] = g;
@@ -1405,39 +1857,46 @@
     });
 
     flowers.forEach(function (f) {
-      worldPut(f.x, f.y, "*", accent);
+      worldPut(f.x, f.y, "*", f.tone != null ? f.tone : accent);
+    });
+    mosaic.forEach(function (m) {
+      worldPut(m.x, m.y, m.ch, m.tone);
     });
     lanterns.forEach(function (l) {
       worldPut(l.x, l.y, "|", 0);
-      worldPut(l.x, l.y - 1, "*", accent);
+      worldPut(l.x, l.y - 1, "*", l.tone != null ? l.tone : accent);
     });
     windows.forEach(function (w) {
-      worldPut(w.x, w.y, "+", accent);
+      worldPut(w.x, w.y, "+", w.tone != null ? w.tone : accent);
     });
     vines.forEach(function (v) {
-      worldPut(v.x, v.y, "v", 0);
+      const tone = v.tone != null ? v.tone : 0;
+      const len = v.len || 1;
+      for (let i = 0; i < len; i++) worldPut(v.x, v.y + i, i === len - 1 ? "v" : "|", tone);
     });
     fireflies.forEach(function (f) {
       const x = f.x + Math.sin(animTime * 1.4 + f.p) * 1.4;
       const y = f.y + Math.cos(animTime * 1.1 + f.p) * 0.45;
       const ch = Math.floor(animTime * 5 + f.p) % 2 === 0 ? "*" : ".";
-      worldPut(x, y, ch, accent);
+      worldPut(x, y, ch, f.tone != null ? f.tone : accent);
+    });
+    motes.forEach(function (m) {
+      const x = m.x + Math.sin(animTime * m.s + m.p) * 2.2;
+      const y = m.y + Math.cos(animTime * 0.7 + m.p) * 0.7;
+      const ch = "*+."[Math.floor(animTime * 4 + m.p) % 3];
+      worldPut(x, y, ch, m.tone);
     });
 
     for (const letter of letters) {
       if (!letter.found) worldBlit(letter.x - 1, letter.y, ["[" + letter.ch + "]"], false, accent);
     }
 
-    if (flagX < 9000) {
-      for (let y = 8; y <= 17; y++) worldPut(flagX, y, "|", 0);
-      const wave = Math.floor(animTime * 4) % 2 === 0 ? ">" : ")";
-      worldPut(flagX + 1, 8, wave, accent);
-      worldPut(flagX + 1, 9, wave, accent);
-    }
+    if (terminalX < WORLD_W) worldBlit(terminalX, 12, terminalArt(phase), true, accent);
 
-    particles.forEach(function (p) { worldPut(p.x, p.y, p.ch); });
+    particles.forEach(function (p) { worldPut(p.x, p.y, p.ch, p.tone || 0); });
 
     enemies.forEach(function (e) {
+      if (e.boss) return;
       if (e.alive) {
         const frame = Math.floor(animTime * 6) % 2;
         worldBlit(e.x, e.y, PONTEIRO[frame], true);
@@ -1465,10 +1924,11 @@
       const detail = "oO*+^[]_()<>";
       for (let y = 0; y < VIEW_H; y++) {
         for (let x = 0; x < VIEW_W; x++) {
-          if (detail.indexOf(buf[y][x]) >= 0) ink[y][x] = 1;
+          if (ink[y][x] === 0 && detail.indexOf(buf[y][x]) >= 0) ink[y][x] = 1;
         }
       }
       enemies.forEach(function (e) {
+        if (e.boss) return;
         const ox = Math.round(e.x) - origin;
         const oy = Math.round(e.y) + 1;
         if (oy < 0 || oy >= VIEW_H) return;
@@ -1478,6 +1938,13 @@
         }
       });
     }
+
+    enemies.forEach(function (e) {
+      if (!e.boss || (!e.alive && e.squash <= 0)) return;
+      const frame = !e.alive ? GUARDIAO_FIM : (e.hurt > 0 ? GUARDIAO_HIT : GUARDIAO[Math.floor(animTime * 5) % 2]);
+      worldBlit(e.x - 1, e.y, frame, true, e.alive && e.hurt <= 0 ? 3 : 2);
+      if (e.alive) worldPut(e.x + 6, e.y + 1, String(e.hp), 2);
+    });
 
     return { buf: buf, ink: ink };
   }
@@ -1562,6 +2029,7 @@
 
   function buildFrame() {
     if (mode === "title") return paint(buildTitleBuffer(), null, hudTitle(), footer());
+    if (puzzle) return puzzleFrame();
     const view = buildWorldBuffer();
     if (mode === "clear" || (mode === "pause" && resumeMode === "clear")) {
       overlay(view.buf, view.ink, clearLines());
@@ -1597,6 +2065,10 @@
     touchPause.textContent = paused ? "Voltar" : "Pausa";
     const label = { title: "Jogar", win: "Jogar", over: "Jogar", pause: "Voltar", clear: "Seguir" };
     actionButton.textContent = label[mode] || "Pular";
+    const solving = mode === "puzzle";
+    document.querySelector(".gamepad").classList.toggle("solving", solving && !puzzle.stuck);
+    if (solving && puzzle.stuck) actionButton.textContent = "Tentar";
+    btnReiniciar.textContent = solving ? "Reiniciar painel" : "Reiniciar";
     if (mode !== "play") resetInput();
     if (paused && pauseReason === "select") {
       setStatus("Tela parada para você selecionar o texto. Ctrl+C copia. Esc ou Continuar volta ao jogo.");
@@ -1606,7 +2078,7 @@
   }
 
   function freezeForSelect() {
-    if (mode !== "play" && mode !== "dead") return;
+    if (mode !== "play" && mode !== "dead" && mode !== "puzzle") return;
     resumeMode = mode;
     mode = "pause";
     pauseReason = "select";
@@ -1622,7 +2094,7 @@
   }
 
   function togglePause() {
-    if (mode === "play" || mode === "dead") {
+    if (mode === "play" || mode === "dead" || mode === "puzzle") {
       sfx.pause();
       pauseGame();
       return;
@@ -1680,8 +2152,10 @@
   function startPhase(n, keep) {
     plusHold = null;
     try { ac(); } catch (err) { /* segue sem som */ }
+    puzzle = null;
     phase = n;
     telaEl.classList.toggle("library", phase === 3);
+    telaEl.classList.toggle("vitral", phase === 4);
     buildWorld();
     if (!keep) {
       practice = n !== 1;
@@ -1714,8 +2188,10 @@
     };
     mode = "play";
     resumeMode = "play";
-    setStatus("Fase 1-" + phase + " · " + STAGES[phase - 1] +
-      (phase === 3 ? " — J, G e S transformam pontos em pontes." : ""));
+    const hint = phase === 3 ? " — J, G e S transformam pontos em pontes."
+      : phase === 4 ? " — Pise três vezes no guardião para abrir a porta."
+      : "";
+    setStatus("Fase 1-" + phase + " · " + STAGES[phase - 1] + hint);
     syncUI();
     render(true);
   }
@@ -1741,6 +2217,10 @@
   }
 
   function primaryAction() {
+    if (mode === "puzzle") {
+      if (puzzle.stuck) startPuzzle();
+      return;
+    }
     if (mode === "clear") startPhase(phase + 1, true);
     else if (mode === "title" || mode === "win" || mode === "over") startGame();
     else if (mode === "pause") togglePause();
@@ -1757,6 +2237,10 @@
       if (event.button !== 0) return;
       event.preventDefault();
       button.setPointerCapture(event.pointerId);
+      if (mode === "puzzle" && action !== "jump") {
+        movePuzzle(action);
+        return;
+      }
       pointers.set(event.pointerId, action);
       if (action === "jump") primaryAction();
     });
@@ -1780,7 +2264,11 @@
     }
     if (e.repeat) return;
     if (isPlusKey(e) && !e.ctrlKey && !e.metaKey && !plusHold) {
-      plusHold = { code: e.code, start: performance.now(), target: phase === 2 ? 3 : 2 };
+      if (phase === 1 && (puzzle || !stageTimes(1, false).record.best)) {
+        setStatus(puzzle ? "Forme 256 para liberar o jardim." : "Forme 256 no terminal do Vale Verde para liberar o treino.");
+        return;
+      }
+      plusHold = { code: e.code, start: performance.now(), target: phase < STAGES.length ? phase + 1 : 2 };
     }
 
     if ((e.ctrlKey || e.metaKey) && e.code === "KeyC") {
@@ -1806,6 +2294,10 @@
       if (mode === "title") return;
       togglePause();
       return;
+    }
+    if (mode === "puzzle" && !e.ctrlKey && !e.metaKey) {
+      if (directionKeys[e.code]) return movePuzzle(directionKeys[e.code]);
+      if (e.code === "KeyR") return startPuzzle();
     }
     if (e.code === "Enter" || e.code === "Space") {
       if (e.code === "Enter" && (mode === "play" || e.target?.tagName === "BUTTON")) return;
@@ -1848,7 +2340,8 @@
   });
   btnReiniciar.addEventListener("click", function () {
     btnReiniciar.blur();
-    startGame();
+    if (mode === "puzzle") startPuzzle();
+    else startGame();
   });
 
   window.addEventListener("keydown", onKeyDown);
@@ -1858,7 +2351,7 @@
     resetInput();
     lastT = 0;
     cancelPlus();
-    if (mode === "play" || mode === "dead" || mode === "clear") {
+    if (mode === "play" || mode === "dead" || mode === "puzzle" || mode === "clear") {
       pauseGame();
     }
   }
@@ -1888,7 +2381,7 @@
     const dt = lastT ? (t - lastT) / 1000 : 0;
     lastT = t;
     watchPlus();
-    if (mode === "play" || mode === "dead") elapsed += dt;
+    if (mode === "play" || mode === "dead" || mode === "puzzle") elapsed += dt;
     update(Math.min(0.033, dt));
     render(false);
     requestAnimationFrame(loop);
