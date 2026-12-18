@@ -175,7 +175,8 @@
   }
 
   function stageTimes(n, training) {
-    const key = "jogasc-times-" + (training ? "practice-" : "run-") + n + (n === 1 ? "-256" : "");
+    const suffix = ["", "-256", "-sementes", "-arquivo", "-prisma"][n];
+    const key = "jogasc-times-" + (training ? "practice-" : "run-") + n + suffix;
     if (!times.has(key)) {
       let data;
       try { data = JSON.parse(localStorage.getItem(key)); } catch (err) { /* sessão local */ }
@@ -1256,9 +1257,214 @@
     ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down",
   };
 
+  const FLOWERS = ["(@)", "{*}", "<o>", "\\|/", "(%)", "[#]"];
+  const BOOKS = [
+    ["LIVRO", "Tem capa, lombada e paginas."],
+    ["ESTANTE", "Guarda livros em prateleiras."],
+    ["PAGINA", "Vire uma para continuar lendo."],
+    ["AUTOR", "Quem escreveu a obra."],
+    ["TITULO", "O nome de uma obra."],
+    ["INDICE", "Lista assuntos e suas paginas."],
+  ];
+  const ACTIONS = ["", "", "Virar", "Usar", "Girar"];
+
+  function shuffle(items) {
+    for (let i = items.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [items[i], items[j]] = [items[j], items[i]];
+    }
+    return items;
+  }
+
+  function nextBook() {
+    const [word, clue] = puzzle.books[puzzle.round];
+    const tiles = shuffle([...word]);
+    if (tiles.join("") === word) tiles.push(tiles.shift());
+    Object.assign(puzzle, { word, clue, tiles, picked: [], cursor: 0, wrong: false });
+  }
+
+  function startChallenge() {
+    puzzle = { cursor: 0, moves: 0 };
+    if (phase === 2) {
+      puzzle.deck = shuffle([...FLOWERS, ...FLOWERS]);
+      puzzle.matched = new Set();
+      puzzle.open = [];
+      puzzle.delay = 0;
+      setStatus("Sementes · Vire duas cartas de cada vez e encontre os seis pares.");
+    } else if (phase === 3) {
+      puzzle.books = shuffle(BOOKS.slice()).slice(0, 3);
+      puzzle.round = 0;
+      nextBook();
+      setStatus("Arquivo · Use as pistas para montar três palavras. Seta para baixo desfaz a última letra.");
+    } else {
+      // Coordenadas em caracteres, na ordem em que o feixe deve alcançar os espelhos.
+      puzzle.mirrors = [[12, 12], [12, 3], [34, 3], [34, 16], [55, 16], [55, 8]];
+      puzzle.faces = ["\\", "/", "/", "\\", "\\", "/"];
+      setStatus("Prisma · Gire os espelhos para levar o feixe até o cristal.");
+    }
+  }
+
+  function chooseFlower() {
+    const { cursor, deck, matched, open } = puzzle;
+    if (puzzle.delay || matched.has(cursor) || open.includes(cursor)) return;
+    open.push(cursor);
+    if (open.length === 1) return sfx.mark();
+    puzzle.moves++;
+    if (deck[open[0]] !== deck[open[1]]) {
+      puzzle.delay = 1.1;
+      sfx.bump();
+      return;
+    }
+    open.forEach(index => matched.add(index));
+    puzzle.open = [];
+    if (matched.size === deck.length) win();
+    else sfx.coin();
+  }
+
+  function undoLetter() {
+    if (puzzle.picked.length) puzzle.cursor = puzzle.picked.pop();
+    puzzle.wrong = false;
+  }
+
+  function chooseLetter() {
+    const { tiles, picked, cursor, word } = puzzle;
+    if (picked.includes(cursor)) return;
+    picked.push(cursor);
+    puzzle.wrong = false;
+    if (picked.length < word.length) {
+      do { puzzle.cursor = (puzzle.cursor + 1) % tiles.length; }
+      while (picked.includes(puzzle.cursor));
+      return sfx.mark();
+    }
+    if (picked.map(i => tiles[i]).join("") !== word) {
+      puzzle.wrong = true;
+      puzzle.picked = [];
+      puzzle.cursor = 0;
+      return sfx.bump();
+    }
+    if (++puzzle.round === puzzle.books.length) return win();
+    sfx.coin();
+    nextBook();
+  }
+
+  function traceLight() {
+    const path = [];
+    let x = 5, y = 12, dx = 1, dy = 0;
+    while (x >= 5 && x <= 68 && y >= 2 && y <= 17) {
+      const i = puzzle.mirrors.findIndex(([mx, my]) => mx === x && my === y);
+      if (i < 0) path.push([x, y, dx ? "-" : "|"]);
+      else if (puzzle.faces[i] === "/") [dx, dy] = [-dy, -dx];
+      else [dx, dy] = [dy, dx];
+      x += dx;
+      y += dy;
+    }
+    return { path, lit: x === 69 && y === 8 };
+  }
+
+  function turnMirror() {
+    const { faces, cursor } = puzzle;
+    faces[cursor] = faces[cursor] === "/" ? "\\" : "/";
+    puzzle.moves++;
+    if (traceLight().lit) win();
+    else sfx.mark();
+  }
+
+  function moveCursor(direction) {
+    const step = direction === "left" || direction === "up" ? -1 : 1;
+    if (phase === 2) {
+      const delta = direction === "up" || direction === "down" ? 4 * step : step;
+      puzzle.cursor = (puzzle.cursor + delta + 12) % 12;
+    } else if (phase === 3) {
+      if (direction === "down") return undoLetter();
+      const size = puzzle.tiles.length;
+      do { puzzle.cursor = (puzzle.cursor + step + size) % size; }
+      while (puzzle.picked.includes(puzzle.cursor));
+    } else {
+      const size = puzzle.mirrors.length;
+      puzzle.cursor = (puzzle.cursor + step + size) % size;
+    }
+  }
+
+  function challengeFrame() {
+    const buf = blank(), ink = blankInk();
+    function draw(x, y, text, color = 0) {
+      for (let i = 0; i < text.length; i++) {
+        buf[y][x + i] = text[i];
+        ink[y][x + i] = color;
+      }
+    }
+    let footer;
+    if (phase === 2) {
+      puzzle.deck.forEach((flower, i) => {
+        const x = 3 + i % 4 * 13, y = 1 + Math.floor(i / 4) * 6;
+        const found = puzzle.matched.has(i);
+        const shown = found || puzzle.open.includes(i);
+        const selected = i === puzzle.cursor;
+        const border = selected ? "+=======+" : "+-------+";
+        draw(x, y, border, +selected);
+        draw(x, y + 1, "|  " + (shown ? flower : " ? ") + "  |", +shown);
+        draw(x, y + 2, shown ? "|  \\|/  |" : "|  ...  |");
+        draw(x, y + 3, found ? "|  OK!  |" : "|_______|", +found);
+        if (selected) draw(x - 2, y + 1, ">>", 1);
+      });
+      draw(56, 3, "JARDIM DE PARES", 1);
+      draw(56, 5, "PARES   " + puzzle.matched.size / 2 + "/6");
+      draw(56, 6, "JOGADAS " + puzzle.moves);
+      draw(56, 10, "Encontre as duas");
+      draw(56, 11, "flores iguais.");
+      draw(56, 14, puzzle.reveal ? "Jardim completo!" : puzzle.delay ? "Tente outro par." : puzzle.open.length ? "E a outra?" : "Escolha uma carta.", 1);
+      footer = " SETAS MOVEM    ENTER / VIRAR ABRE A CARTA";
+    } else if (phase === 3) {
+      const { round, tiles, picked, clue, cursor } = puzzle;
+      centerOn(buf, 1, "___ / ARQUIVO DA BIBLIOTECA / ___");
+      centerOn(buf, 3, puzzle.reveal ? "ARQUIVO RESTAURADO" : "FICHA " + (round + 1) + " DE 3");
+      centerOn(buf, 5, clue);
+      const left = Math.floor((VIEW_W - tiles.length * 6) / 2);
+      tiles.forEach((ch, i) => {
+        const x = left + i * 6;
+        draw(x + 2, 8, i < picked.length ? tiles[picked[i]] : "_", 1);
+        draw(x, 11, i === cursor ? "+===+" : "+---+", +(i === cursor));
+        draw(x, 12, "| " + (picked.includes(i) ? "." : ch) + " |", +(i === cursor));
+        draw(x, 13, "+---+", +(i === cursor));
+        if (i === cursor) draw(x + 2, 14, "^", 1);
+      });
+      centerOn(buf, 17, puzzle.wrong ? "A palavra nao confere. Tente de novo." : "Complete a palavra sem acentos.");
+      footer = " ESQ/DIR ESCOLHE   ENTER USA   BAIXO DESFAZ";
+    } else {
+      const { path, lit } = traceLight();
+      draw(1, 12, "[*]>", 1);
+      draw(69, 8, "<*>", 3);
+      draw(65, 6, lit ? "* ACESO *" : " CRISTAL", 3);
+      path.forEach(([x, y, ch]) => draw(x, y, ch, 1));
+      puzzle.mirrors.forEach(([x, y], i) => {
+        const selected = i === puzzle.cursor;
+        draw(x, y, puzzle.faces[i], selected ? 2 : 3);
+        if (selected && !lit) {
+          for (const offset of [-1, 1]) {
+            draw(x + offset, y - 1, "+", 2);
+            draw(x + offset, y + 1, "+", 2);
+          }
+        }
+      });
+      draw(2, 0, "ESPELHO " + (puzzle.cursor + 1) + "/6    GIROS " + puzzle.moves);
+      centerOn(buf, 19, lit ? "VITORIA  *  O vitral voltou a brilhar!" : "Leve a luz de [*] ate o cristal <*>.");
+      footer = " SETAS ESCOLHEM    ENTER / GIRAR TROCA O ESPELHO";
+    }
+    const name = ["", "", "SEMENTES", "ARQUIVO", "PRISMA"][phase];
+    const title = mode === "pause" ? "PAUSA" : name;
+    return paint(buf, ink, " JOGASC  /  " + title + "     VIDAS " + lives + "     TEMPO " + pad(elapsed, 4),
+      puzzle.reveal ? " " + result : footer + "    R REINICIA    ESC PAUSA");
+  }
+
   function startPuzzle() {
     cancelPlus();
     mode = "puzzle";
+    if (phase !== 1) {
+      startChallenge();
+      sfx.mark();
+      syncUI();
+      return;
+    }
     puzzle = { cells: Array(16).fill(0), moves: 0, stuck: false, last: -1 };
     addTile();
     addTile();
@@ -1301,6 +1507,7 @@
   }
 
   function movePuzzle(direction) {
+    if (phase !== 1) return moveCursor(direction);
     if (puzzle.stuck) return;
     const next = slide(puzzle.cells, direction);
     if (!next) return;
@@ -1362,13 +1569,18 @@
   }
 
   function win() {
+    if (mode !== "puzzle") return;
     if (phase === 1 && !puzzle?.cells.includes(256)) return;
+    if (phase !== 1) {
+      puzzle.reveal = 1.5;
+      setStatus(["", "", "Jardim completo!", "Arquivo restaurado!", "Cristal aceso!"][phase]);
+    }
     score += 1000;
     sfx.win();
     finishStage();
     if (phase < STAGES.length) {
       mode = "clear";
-      clearT = 3;
+      clearT = phase === 1 ? 3 : 4.5;
       syncUI();
       return;
     }
@@ -1519,8 +1731,7 @@
     }
 
     if (mode === "play" && player.grounded && player.x + player.w > terminalX) {
-      if (phase === 1) startPuzzle();
-      else win();
+      startPuzzle();
     }
 
     enemies = enemies.filter(function (e) { return e.alive || e.squash > 0; });
@@ -1559,12 +1770,23 @@
 
   function update(dt) {
     lastDt = dt;
+    if (puzzle?.reveal && mode !== "pause") {
+      puzzle.reveal -= dt;
+      if (puzzle.reveal <= 0) puzzle = null;
+    }
     if (mode === "clear") {
       clearT -= dt;
       if (clearT <= 0) startPhase(phase + 1, true);
       return;
     }
-    if (mode === "puzzle" || mode === "pause" || mode === "title" || mode === "win" || mode === "over") return;
+    if (mode === "puzzle") {
+      if (phase === 2 && puzzle.delay > 0) {
+        puzzle.delay = Math.max(0, puzzle.delay - dt);
+        if (!puzzle.delay) puzzle.open = [];
+      }
+      return;
+    }
+    if (mode === "pause" || mode === "title" || mode === "win" || mode === "over") return;
 
     animTime += dt;
 
@@ -2029,7 +2251,7 @@
 
   function buildFrame() {
     if (mode === "title") return paint(buildTitleBuffer(), null, hudTitle(), footer());
-    if (puzzle) return puzzleFrame();
+    if (puzzle) return phase === 1 ? puzzleFrame() : challengeFrame();
     const view = buildWorldBuffer();
     if (mode === "clear" || (mode === "pause" && resumeMode === "clear")) {
       overlay(view.buf, view.ink, clearLines());
@@ -2066,7 +2288,10 @@
     const label = { title: "Jogar", win: "Jogar", over: "Jogar", pause: "Voltar", clear: "Seguir" };
     actionButton.textContent = label[mode] || "Pular";
     const solving = mode === "puzzle";
-    document.querySelector(".gamepad").classList.toggle("solving", solving && !puzzle.stuck);
+    const padEl = document.querySelector(".gamepad");
+    padEl.classList.toggle("solving", solving && !puzzle.stuck);
+    padEl.classList.toggle("byte", solving && phase === 1);
+    if (solving && phase > 1) actionButton.textContent = ACTIONS[phase];
     if (solving && puzzle.stuck) actionButton.textContent = "Tentar";
     btnReiniciar.textContent = solving ? "Reiniciar painel" : "Reiniciar";
     if (mode !== "play") resetInput();
@@ -2218,6 +2443,9 @@
 
   function primaryAction() {
     if (mode === "puzzle") {
+      if (phase === 2) return chooseFlower();
+      if (phase === 3) return chooseLetter();
+      if (phase === 4) return turnMirror();
       if (puzzle.stuck) startPuzzle();
       return;
     }
@@ -2264,8 +2492,8 @@
     }
     if (e.repeat) return;
     if (isPlusKey(e) && !e.ctrlKey && !e.metaKey && !plusHold) {
-      if (phase === 1 && (puzzle || !stageTimes(1, false).record.best)) {
-        setStatus(puzzle ? "Forme 256 para liberar o jardim." : "Forme 256 no terminal do Vale Verde para liberar o treino.");
+      if (puzzle || (phase === 1 && !stageTimes(1, false).record.best)) {
+        setStatus(puzzle ? "Conclua o desafio deste terminal para avançar." : "Forme 256 no terminal do Vale Verde para liberar o treino.");
         return;
       }
       plusHold = { code: e.code, start: performance.now(), target: phase < STAGES.length ? phase + 1 : 2 };

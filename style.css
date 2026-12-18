@@ -250,12 +250,18 @@ th:first-child, td:first-child {
 
 .gamepad:not(.solving) [data-action="up"],
 .gamepad:not(.solving) [data-action="down"],
-.gamepad.solving [data-action="jump"] {
+.gamepad.solving.byte [data-action="jump"] {
   display: none;
 }
 
 .gamepad.solving button {
   flex: 1;
+}
+
+.gamepad.solving #touch-pause,
+.gamepad.solving [data-action="jump"] {
+  flex: 1.6;
+  font-size: 14px;
 }
 
 @media (max-width: 900px), (any-pointer: coarse) {
